@@ -9,13 +9,11 @@ const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\
 const base = { linkOk: true, deviceOnline: true }
 
 describe("composer tray: active-only visibility & English copy", () => {
-  test("terminal pill appears only while state === 'running' and disappears once completed/failed/timed_out/aborted", () => {
-    assert.deepEqual(trayItemsOf({ ...base, terminals: [{ state: "running" }] }), [
-      { kind: "terminal", label: "Terminal 1", running: true, title: "Running command — click to open terminal" },
-    ])
+  test("terminal pill is removed from the tray even while a command is running", () => {
+    assert.deepEqual(trayItemsOf({ ...base, terminals: [{ state: "running" }] }), [])
     assert.deepEqual(
       trayItemsOf({ ...base, terminals: [{ state: "running" }, { state: "succeeded" }, { state: "running" }] }),
-      [{ kind: "terminal", label: "Terminal 2", running: true, title: "Running command — click to open terminal" }],
+      [],
     )
     for (const terminalState of ["succeeded", "failed", "timed_out", "aborted"]) {
       assert.deepEqual(trayItemsOf({ ...base, terminals: [{ state: terminalState }] }), [])

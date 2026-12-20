@@ -454,3 +454,166 @@ test("extension index wiring: agent_settled clears busy before scheduling idle k
   assert.equal(capturedBridge.idleKillAt, null, "input must cancel pending idle kill timer");
   assert.equal(capturedBridge.idleKillTimer, null);
 });
+
+function waitUntil(pred, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    const tick = () => {
+      let ok = false;
+      try { ok = !!pred(); } catch {}
+      if (ok) return resolve();
+      if (Date.now() > deadline) return reject(new Error("waitUntil timeout"));
+      setImmediate(tick);
+    };
+    tick();
+  });
+}
+
+test("hidden session-form launch keeps its restart ledger claim after room_list and across a restart", async (t) => {
+  const dir = mkTmp(t, "pi-hidden-ledger-");
+  const app = path.join(dir, "proj");
+  fs.mkdirSync(app, { recursive: true });
+  const exitHome = path.join(dir, "home");
+  fs.mkdirSync(exitHome, { recursive: true });
+  const sid = "sid-keep-1";
+  const sessionPath = path.join(exitHome, `2026-12-20T00-00-00-000Z_${sid}.jsonl`);
+  fs.writeFileSync(sessionPath, JSON.stringify({ type: "session", version: 3, id: sid, cwd: app }) + "\n", "utf8");
+
+  const frames = [];
+  const children = [];
+  const alivePids = new Set([process.pid]);
+  const ctl = new attach.AttachController({
+    platform: "darwin",
+    relay: "ws://127.0.0.1:7001",
+    deviceId: "dev-ledger",
+    projects: [app],
+    dirs: [],
+    agentDir: path.join(dir, "agent"),
+    attachFile: path.join(dir, "remote-attach.json"),
+    startPi: path.join(dir, "missing-start-pi.sh"),
+    exitHome,
+    status: false,
+    exit: () => {},
+    writeOut: () => {},
+    launchWaitMs: 500,
+    opsRoomWaitMs: 500,
+    opsStopGraceMs: 100,
+    opsDelay: () => Promise.resolve(),
+    sessionLookup: (id) => (id === sid ? { path: sessionPath, cwd: app } : null),
+    spawnImpl: () => {
+      const child = new EventEmitter();
+      child.unref = () => {};
+      children.push(child);
+      return child;
+    },
+    spawnSyncImpl: () => ({ status: 1, stdout: "", stderr: "" }),
+    opsKillProcess: (pid, sig) => {
+      if (sig === 0) {
+        if (!alivePids.has(pid)) {
+          const err = new Error("ESRCH");
+          err.code = "ESRCH";
+          throw err;
+        }
+        return true;
+      }
+      alivePids.delete(pid);
+      return true;
+    },
+  });
+  ctl.ws = { readyState: 1, send: (s) => frames.push(JSON.parse(s)), close() {} };
+
+  const writePid = (file) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ pid: process.pid, ppid: process.ppid, startedAt: Date.now(), cwd: app }) + "\n", "utf8");
+  };
+
+  const launchPromise = ctl.onHarness({ id: "h1", command: "harness_start", args: { sessionId: sid } });
+  await waitUntil(() => ctl.spawnedBySession.has(sid));
+  const claim1 = ctl.spawnedBySession.get(sid);
+  assert.ok(claim1 && claim1.hidden === true && claim1.pidFile);
+  writePid(claim1.pidFile);
+  ctl.observeRooms([{ id: sid, cwd: app, online: true }]);
+  await launchPromise;
+  assert.equal(frames.find((f) => f.id === "h1").ok, true);
+
+  // Regression: the claim must survive observeRooms(online) and be reported as launchedPiCount.
+  assert.equal(ctl.spawnedBySession.get(sid), claim1);
+  assert.equal(ctl.launchedPiTargets().length, 1);
+  await ctl.onPiUpdateInfo({ id: "upd1" });
+  assert.equal(frames.find((f) => f.id === "upd1").data.launchedPiCount, 1);
+
+  // Restart the session-form hidden pi; a stale exit from the old runner must not delete the new claim.
+  const target = ctl.launchedPiTargets()[0];
+  const restartPromise = ctl.restartLaunchedPi(target);
+  await waitUntil(() => children.length === 2 && ctl.spawnedBySession.get(sid) && ctl.spawnedBySession.get(sid) !== claim1);
+  const claim2 = ctl.spawnedBySession.get(sid);
+  writePid(claim2.pidFile);
+  children[0].emit("exit", 143); // late exit of the old hidden runner
+  assert.equal(ctl.spawnedBySession.get(sid), claim2, "stale child exit must not delete the newer claim");
+  ctl.observeRooms([{ id: sid, cwd: app, online: true }]);
+  const restarted = await restartPromise;
+  assert.equal(restarted.ok, true, JSON.stringify(restarted));
+  assert.equal(ctl.spawnedBySession.get(sid), claim2);
+  const targets = ctl.launchedPiTargets();
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].pidFile, claim2.pidFile);
+});
+
+test("attach adoption discovers live hidden pi processes from their PID files and runner cmdline", (t) => {
+  const dir = mkTmp(t, "pi-hidden-adopt-");
+  const app = path.join(dir, "proj");
+  fs.mkdirSync(app, { recursive: true });
+  const exitHome = path.join(dir, "home");
+  fs.mkdirSync(exitHome, { recursive: true });
+  const sid = "sid-adopt-1";
+  const sessionPath = path.join(exitHome, `2026-12-20T00-00-00-000Z_${sid}.jsonl`);
+  fs.writeFileSync(sessionPath, JSON.stringify({ type: "session", version: 3, id: sid, cwd: app }) + "\n", "utf8");
+
+  const spec = attach.buildSpawnSpec({
+    cwd: app,
+    sessionPath,
+    startPi: path.join(dir, "missing-start-pi.sh"),
+    platform: "darwin",
+    exitHome,
+  });
+  fs.mkdirSync(path.dirname(spec.pidFile), { recursive: true });
+  fs.writeFileSync(spec.pidFile, JSON.stringify({ pid: process.pid, ppid: 55555, startedAt: Date.now(), cwd: app }) + "\n", "utf8");
+  // A stale pid file for a dead process must not be adopted.
+  const deadSpec = attach.buildSpawnSpec({
+    cwd: app,
+    sessionPath: path.join(exitHome, "2026-12-20T00-00-00-000Z_sid-dead-1.jsonl"),
+    startPi: path.join(dir, "missing-start-pi.sh"),
+    platform: "darwin",
+    exitHome,
+  });
+  fs.writeFileSync(deadSpec.pidFile, JSON.stringify({ pid: 999999, ppid: 55556, startedAt: Date.now(), cwd: app }) + "\n", "utf8");
+
+  const runnerCmd = `node /x/Pi-Remote/deploy/run-pi-hidden.cjs --cwd ${app} --session ${sessionPath} --env-file /x/.env --log-file /x/hidden.log`;
+  const ctl = new attach.AttachController({
+    platform: "darwin",
+    relay: "ws://127.0.0.1:7001",
+    deviceId: "dev-adopt",
+    projects: [app],
+    dirs: [],
+    agentDir: path.join(dir, "agent"),
+    attachFile: path.join(dir, "remote-attach.json"),
+    startPi: path.join(dir, "missing-start-pi.sh"),
+    exitHome,
+    status: false,
+    exit: () => {},
+    writeOut: () => {},
+    spawnSyncImpl: (file, args) => {
+      if (file === "ps" && args.includes("55555")) return { status: 0, stdout: runnerCmd + "\n", stderr: "" };
+      return { status: 1, stdout: "", stderr: "" };
+    },
+  });
+  ctl.ws = { readyState: 1, send() {}, close() {} };
+  const targets = ctl.launchedPiTargets();
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].sessionId, sid);
+  assert.equal(targets[0].cwd, app);
+  assert.equal(targets[0].pidFile, spec.pidFile);
+  assert.equal(targets[0].claimKeys.length, 2, "both session and cwd claims are merged into one target");
+  assert.equal(ctl.spawnedBySession.has(sid), true);
+  assert.equal(ctl.spawnedByCwd.size, 1);
+});

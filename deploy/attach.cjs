@@ -1329,7 +1329,9 @@ class AttachController {
     const mine = tagged ? list.filter((r) => String(r.deviceId) === String(this.deviceId)) : list;
     const online = mine.filter((r) => r.online);
     const onlineCwd = new Set(online.map((r) => normalizeDir(r.cwd, this.platform)).filter(Boolean));
-    for (const r of online) if (r && r.id != null) this.spawnedBySession.delete(String(r.id));
+    // Keep spawnedBySession claims: they now back the "launched by Pi-Remote" ledger.
+    // Deleting them here used to drop the claim the moment a hidden session registered online,
+    // making harness_restart report no_launched_pi right after a successful restart.
     for (const cwd of [...this.spawnedByCwd.keys()]) {
       if (onlineCwd.has(cwd)) {
         const room = online.find((r) => normalizeDir(r.cwd, this.platform) === cwd);
@@ -1342,6 +1344,11 @@ class AttachController {
         // that is still alive in tmux keeps its claim (only its room id is
         // stale), so a later launch cannot spawn a twin beside it.
         if (rec && rec.adopted && rec.tmuxSession && this.claimAlive(rec)) {
+          rec.roomId = null;
+          this.seenOnline.delete(cwd);
+        } else if (rec && rec.hidden && rec.pidFile && this.claimAlive(rec)) {
+          // Hidden pi still alive while its room is offline (relay reconnect/window churn):
+          // keep the claim so the restart ledger does not lose it.
           rec.roomId = null;
           this.seenOnline.delete(cwd);
         } else {
@@ -1973,12 +1980,31 @@ class AttachController {
       // wx: fail if file already exists rather than following a planted symlink.
       fs.writeFileSync(spec.script.path, spec.script.text, { mode: spec.script.mode, flag: "wx" });
     }
+    // Record tmux session name (or standalone PID file) and launch source for liveness checks and restarts.
+    const claimSource = plan.source || "remote";
+    const claim = spec.tmuxSession
+      ? { at: Date.now(), tmuxSession: spec.tmuxSession, source: claimSource }
+      : {
+          at: Date.now(),
+          source: claimSource,
+          ...(plan.sessionId ? {} : { roomId: null }),
+          ...(spec.hidden ? { hidden: true } : {}),
+          ...(spec.exitFile ? { exitFile: spec.exitFile } : {}),
+          ...(spec.logFile ? { logFile: spec.logFile } : {}),
+          ...(spec.pidFile ? { pidFile: spec.pidFile } : {}),
+        };
+    const ownsClaim = () => {
+      if (plan.sessionId) return this.spawnedBySession.get(String(plan.sessionId)) === claim;
+      const k = normalizeDir(plan.cwd, this.platform);
+      return !k || this.spawnedByCwd.get(k) === claim;
+    };
     let released = false;
     // Clear the claim immediately on failure so subsequent retries aren't blocked by already_running.
+    // Identity-check the claim first: a stale child exit (e.g. the old pi from a restart) must never
+    // delete the claim a newer launch of the same session/cwd just wrote.
     const release = (why) => {
       if (released) return;
       released = true;
-      this.writeOut("Launch failed: " + why);
       if (spec.script) removeQuiet(spec.script.path);
       // Exit code was already read (tmuxEarlyExit); clean up so a future run cannot read stale state.
       if (spec.exitFile) removeQuiet(spec.exitFile);
@@ -1986,6 +2012,8 @@ class AttachController {
         removeQuiet(spec.pidFile);
         removeQuiet(`${spec.pidFile}.stop`);
       }
+      if (!ownsClaim()) return;
+      this.writeOut("Launch failed: " + why);
       if (plan.sessionId) {
         this.spawnedBySession.delete(String(plan.sessionId));
         return;
@@ -2011,22 +2039,10 @@ class AttachController {
       : null;
     const child = this.spawnImpl(spec.file, spec.args, spec.options);
     if (child && typeof child.unref === "function") child.unref();
-    // Record tmux session name (or standalone PID file) and launch source for liveness checks and restarts.
-    const claimSource = plan.source || "remote";
-    const claim = spec.tmuxSession
-      ? { at: Date.now(), tmuxSession: spec.tmuxSession, source: claimSource }
-      : {
-          at: Date.now(),
-          source: claimSource,
-          ...(spec.hidden ? { hidden: true } : {}),
-          ...(spec.exitFile ? { exitFile: spec.exitFile } : {}),
-          ...(spec.logFile ? { logFile: spec.logFile } : {}),
-          ...(spec.pidFile ? { pidFile: spec.pidFile } : {}),
-        };
     if (plan.sessionId) this.spawnedBySession.set(String(plan.sessionId), claim);
     else {
       const key = normalizeDir(plan.cwd, this.platform);
-      if (key) this.spawnedByCwd.set(key, { ...claim, roomId: null });
+      if (key) this.spawnedByCwd.set(key, claim);
     }
     if (spec.tmuxSession) {
       return this.watchTmuxLaunch(child, spec.tmuxSession, tmux, release).then((why) => (why ? { failed: why } : {}));
@@ -2174,6 +2190,48 @@ class AttachController {
     return false;
   }
 
+  /** Hidden headless pi processes left behind by a previous attach window, discovered from their PID files. */
+  discoverHiddenPi() {
+    const dir = exitCodeDir(this.exitHome);
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const known = new Set();
+    for (const rec of [...this.spawnedByCwd.values(), ...this.spawnedBySession.values()]) {
+      if (rec && rec.pidFile) known.add(rec.pidFile);
+    }
+    const argOf = (cmd, flag) => {
+      const escaped = flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const m = new RegExp(`(?:^|\\s)${escaped}(?:=|\\s+)([\\s\\S]*?)(?=\\s+--[A-Za-z0-9-]+(?:=|\\s|$)|$)`).exec(cmd);
+      return m ? m[1].trim() : "";
+    };
+    const found = [];
+    for (const name of names) {
+      if (!name.startsWith("hidden-") || !name.endsWith(".pid")) continue;
+      const pidFile = path.join(dir, name);
+      if (known.has(pidFile)) continue;
+      const info = readPidFile(pidFile);
+      if (!info || !pidAlive(info.pid)) continue;
+      const exitFile = pidFile.replace(/\.pid$/, ".code");
+      if (readExitCodePath(exitFile) !== null) continue;
+      let cwd = info.cwd;
+      let sessionPath = "";
+      const cmdline = info.ppid ? processCmdline(info.ppid, this.platform, this.spawnSyncImpl) : "";
+      if (cmdline && cmdline.includes("run-pi-hidden.cjs")) {
+        const cmdCwd = argOf(cmdline, "--cwd");
+        const cmdSession = argOf(cmdline, "--session");
+        if (cmdCwd) cwd = cmdCwd;
+        if (cmdSession) sessionPath = cmdSession;
+      }
+      if (!cwd) continue;
+      found.push({ pidFile, exitFile, cwd, sessionPath });
+    }
+    return found;
+  }
+
   adoptLivePi() {
     const now = Date.now();
     if (now - (this._adoptAt || 0) < 1000) return 0;
@@ -2192,6 +2250,28 @@ class AttachController {
           this.spawnedBySession.set(sid, { at: now, tmuxSession: pane.tmuxSession, adopted: true, source });
           adopted++;
         }
+      }
+    }
+    for (const proc of this.discoverHiddenPi()) {
+      const key = this.adoptableCwdKey(proc.cwd);
+      const source = this.isBootDir(proc.cwd) ? "cli" : "remote";
+      const base = {
+        at: now,
+        adopted: true,
+        hidden: true,
+        source,
+        pidFile: proc.pidFile,
+        exitFile: proc.exitFile,
+        cwd: proc.cwd,
+      };
+      if (key && !this.spawnedByCwd.has(key)) {
+        this.spawnedByCwd.set(key, { ...base, roomId: null });
+        adopted++;
+      }
+      const sid = proc.sessionPath ? sessionIdFromSessionPath(proc.sessionPath) : "";
+      if (sid && !this.spawnedBySession.has(sid)) {
+        this.spawnedBySession.set(sid, { ...base });
+        adopted++;
       }
     }
     if (adopted) this.writeOut(`Found ${adopted} running pi process(es) from a previous attach window; adopted without relaunching`);
@@ -2997,21 +3077,26 @@ class AttachController {
     this.adoptLivePi();
     const targets = [];
     const seenTmuxSessions = new Set();
+    const seenPidFiles = new Set();
     const roomOnline = (roomId) => !!(roomId && (this.onlineRooms || []).some((room) => String(room && room.id) === String(roomId)));
+    // tmux panes and hidden processes have a direct liveness signal; only
+    // window/console launches must fall back to relay room state.
+    const processTracked = (claim) => !!(claim && (claim.tmuxSession || (claim.hidden && claim.pidFile)));
     for (const [sessionId, claim] of [...this.spawnedBySession]) {
       if (!claim) {
         this.spawnedBySession.delete(sessionId);
         continue;
       }
-      const alive = claim.tmuxSession ? this.claimAlive(claim) : roomOnline(sessionId);
+      const alive = processTracked(claim) ? this.claimAlive(claim) : roomOnline(sessionId);
       if (!alive) {
         this.spawnedBySession.delete(sessionId);
         continue;
       }
       if (claim.tmuxSession) seenTmuxSessions.add(claim.tmuxSession);
+      if (claim.pidFile) seenPidFiles.add(claim.pidFile);
       targets.push({
         sessionId: String(sessionId),
-        cwd: null,
+        cwd: claim.cwd || null,
         tmuxSession: claim.tmuxSession || null,
         pidFile: claim.pidFile || null,
         roomId: String(sessionId),
@@ -3019,13 +3104,20 @@ class AttachController {
         claimKeys: [{ map: "session", key: String(sessionId) }],
       });
     }
+    const mergeCwdClaim = (existing, cwdKey, resolvedCwd, resolvedSource, claim) => {
+      existing.claimKeys.push({ map: "cwd", key: cwdKey });
+      if (!existing.cwd) existing.cwd = resolvedCwd;
+      if (!existing.pidFile && claim.pidFile) existing.pidFile = claim.pidFile;
+      if (existing.source !== "cli" && resolvedSource === "cli") existing.source = "cli";
+      if (!existing.roomId && claim.roomId) existing.roomId = String(claim.roomId);
+    };
     for (const [key, claim] of [...this.spawnedByCwd]) {
       if (!claim) {
         this.spawnedByCwd.delete(key);
         continue;
       }
       const room = claim.roomId ? (this.onlineRooms || []).find((entry) => String(entry && entry.id) === String(claim.roomId)) : null;
-      const alive = claim.tmuxSession
+      const alive = processTracked(claim)
         ? this.claimAlive(claim)
         : !!room || (this.onlineRooms || []).some((entry) => entry && entry.online && normalizeDir(entry.cwd, this.platform) === key);
       if (!alive) {
@@ -3033,21 +3125,26 @@ class AttachController {
         this.seenOnline.delete(key);
         continue;
       }
-      const resolvedCwd = room ? String(room.cwd) : key;
+      const resolvedCwd = room ? String(room.cwd) : (claim.cwd || key);
       const resolvedSource = claim.source || (this.isBootDir(resolvedCwd) ? "cli" : "remote");
       if (claim.tmuxSession && seenTmuxSessions.has(claim.tmuxSession)) {
         // The same pi already has a session-form target; merge the ledger
         // keys so a restart clears both claims, and keep the raw cwd.
         const existing = targets.find((target) => target.tmuxSession === claim.tmuxSession);
         if (existing) {
-          existing.claimKeys.push({ map: "cwd", key });
-          if (!existing.cwd) existing.cwd = resolvedCwd;
-          if (!existing.pidFile && claim.pidFile) existing.pidFile = claim.pidFile;
-          if (existing.source !== "cli" && resolvedSource === "cli") existing.source = "cli";
+          mergeCwdClaim(existing, key, resolvedCwd, resolvedSource, claim);
+          continue;
+        }
+      }
+      if (claim.pidFile && seenPidFiles.has(claim.pidFile)) {
+        const existing = targets.find((target) => target.pidFile === claim.pidFile);
+        if (existing) {
+          mergeCwdClaim(existing, key, resolvedCwd, resolvedSource, claim);
           continue;
         }
       }
       if (claim.tmuxSession) seenTmuxSessions.add(claim.tmuxSession);
+      if (claim.pidFile) seenPidFiles.add(claim.pidFile);
       targets.push({
         sessionId: claim.roomId ? String(claim.roomId) : null,
         cwd: resolvedCwd,

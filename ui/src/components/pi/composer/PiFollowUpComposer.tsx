@@ -14,8 +14,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { FileChip, GhostIconButton, MediaImage, RoundIconButton, TextSelector } from "@/components/kit"
-import { ChevronDown, Mic, Square, X } from "@/components/kit/icons"
+import { FileChip, GhostIconButton, MediaImage, RoundIconButton } from "@/components/kit"
+import { Mic, Square, X } from "@/components/kit/icons"
 import { usePiFrame } from "@/components/pi/shared/frame"
 import { usePiControllableOpen, usePiLayer, usePiStatic } from "@/components/pi/shared/layers"
 import { PiSpinner } from "@/components/pi/shared/PiSpinner"
@@ -28,9 +28,8 @@ import { PiMenuCloseContext } from "./menuClose"
 import { nextComposerTextOverflow } from "./options"
 import { PiCMenu } from "./PiCMenu"
 import { PiComposerAssistMenu } from "./PiComposerMenu"
-import { ProviderIcon } from "./ProviderIcon"
 import type { CImage, SlashGroup, SlashRow } from "./types"
-import { C_SECONDARY, inputText, SEND_MUTED_STILL, TOUCH_44_BOX, TOUCH_44_SELECTOR, type CVariant } from "./styles"
+import { C_SECONDARY, inputText, SEND_MUTED_STILL, TOUCH_44_BOX, type CVariant } from "./styles"
 import { inlineMentionRanges } from "./mentionInline"
 import { useComposerAssist } from "./useComposerAssist"
 import { t, tpl } from "../../../i18n/index.ts"
@@ -39,15 +38,6 @@ export type { PiComposerButton } from "@/pi/model/composerButton"
 
 /** Backing pill for inline @ mentions (text is drawn by the textarea above, this layer only draws the bg; 2px outward via box-shadow without shifting glyphs) */
 const MENTION_PILL = "rounded-[4px] bg-(--cw-link-chip-bg) text-transparent shadow-[0_0_0_2px_var(--cw-link-chip-bg)] [box-decoration-break:clone]"
-
-/**
- * Override TextSelector label segments (model name, "· thinking level") to readable gray (the two spans set their own color, overriding the button's kit secondary color);
- * because they set their own color, kit's "darker on hover/open" can't reach them, so mirror kit secondary here (--cw-text-2).
- */
-const C_SECONDARY_LABEL = cn(
-  "[&>[data-slot=text-selector-label]]:text-[color:var(--cw-pi-text-secondary,var(--cw-text-3))] [&>[data-slot=text-selector-detail]]:text-[color:var(--cw-pi-text-secondary,var(--cw-text-3))]",
-  "hover:[&>[data-slot^=text-selector-]]:text-(--cw-text-2) [&:is([data-state=open],[data-open],[data-forced=hover],[data-forced=pressed])>[data-slot^=text-selector-]]:text-(--cw-text-2)",
-)
 
 /**
  * Mobile mention chip tap target (section 4.4 >= 44, N8): visual height ~25, ::after height 44 aligned to the chip's bottom edge, expanding ~19 upward only (between top padding 12 and row above);
@@ -211,6 +201,7 @@ export interface PiFollowUpComposerProps extends Omit<ComponentProps<"div">, "ch
   blockedBy?: "approval" | null
   /** v1.2 (D-02): reason shown when keyboard is open; placed on the first line of the upper layer (13px, secondary, single-line truncate, above mention chips) */
   topNote?: string
+  /** Increment to focus the textarea (used when expanding the collapsed reading-mode composer) */
   /* ---------- P4 interactive (ignored in static mode) ---------- */
   /** true = static mode (gallery screenshot, pixel-identical to frozen version); defaults to PiStaticContext (gallery stage = true, #/play and product = false) */
   static?: boolean
@@ -367,7 +358,6 @@ export function PiFollowUpComposer({
   const [plusIsOpen, setPlusOpen] = usePiControllableOpen(isStatic ? undefined : plusOpen, onPlusOpenChange)
   const [modelIsOpen, setModelOpen] = usePiControllableOpen(isStatic ? undefined : modelOpen, onModelOpenChange)
   const plusPressed = (isStatic ? plusOpen : plusIsOpen) && !blocked
-  const modelPressed = isStatic ? modelOpen : modelIsOpen
   const assist = useComposerAssist({
     enabled: !isStatic && block.menusEnabled,
     phone,
@@ -479,7 +469,7 @@ export function PiFollowUpComposer({
   // Desktop + / model anchored menus float MENU_GAP above the box top like slash / @ menus instead of overlapping border or input:
   // Radix measures sideOffset from the trigger, so add the trigger-top to box-top distance (in two-layer mode the trigger is in the lower row).
   const [triggerDrop, setTriggerDrop] = useState(0)
-  const anchoredOpen = !isStatic && !sheetMenus && !popoverMenus && (plusIsOpen || modelIsOpen)
+  const anchoredOpen = !isStatic && !sheetMenus && !popoverMenus && plusIsOpen
   useLayoutEffect(() => {
     const root = rootRef.current
     if (!anchoredOpen || !root) return
@@ -646,68 +636,6 @@ export function PiFollowUpComposer({
     ) : (
       plusButton
     )
-  const phoneControls = (
-    <button
-      type="button"
-      data-cw-id="pi-composer-model"
-      aria-label={model.thinking ? tpl`Model ${model.name}, reasoning level ${model.thinking}, switch model` : tpl`Model ${model.name}, switch model`}
-      title={model.thinking ? `${model.name} · ${model.thinking}` : model.name}
-      aria-haspopup={!isStatic && sheetMenus ? "dialog" : "menu"}
-      aria-expanded={modelPressed ? true : false}
-      data-open={modelPressed ? "" : undefined}
-      disabled={disabled}
-      className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-(--cw-chip-bg) pr-2 pl-2 text-(--cw-text) transition-colors",
-        twoLayer ? "w-[164px] max-w-[52vw]" : "w-[132px] max-w-[40vw]",
-        "active:bg-(--cw-row-hover) disabled:opacity-45",
-        TOUCH_44_SELECTOR,
-      )}
-      onClick={!isStatic && (sheetMenus || popoverMenus || modelMenu == null) ? () => setModelOpen(!modelIsOpen) : undefined}
-      {...keepInputFocus}
-    >
-      <ProviderIcon provider={model.provider} model={model.modelId || model.name} size={16} className="shrink-0" />
-      <span
-        data-slot="pi-composer-model-label"
-        className="min-w-0 flex-1 truncate text-left text-[12.5px] leading-none font-medium text-(--cw-text-2)"
-      >
-        {model.name}
-      </span>
-      <ChevronDown aria-hidden size={12} strokeWidth={2} className="shrink-0 text-(--cw-text-3)" />
-    </button>
-  )
-  const selector = phone ? (
-    phoneControls
-  ) : (
-    <TextSelector
-      data-cw-id="pi-composer-model"
-      tone="secondary"
-      size="md"
-      icon={<ProviderIcon provider={model.provider} model={model.modelId || model.name} size={14} className="shrink-0" />}
-      // P5: omit thinking detail when model doesn't support it (empty thinking). Keep thinking non-shrinking so model name truncates first and level stays visible
-      label={model.name}
-      detail={model.thinking ? `· ${model.thinking}` : undefined}
-      title={model.thinking ? `${model.name} · ${model.thinking}` : model.name}
-      aria-label={model.thinking ? tpl`Model ${model.name}, reasoning level ${model.thinking}, switch model` : tpl`Model ${model.name}, switch model`}
-      aria-haspopup={!isStatic && sheetMenus ? "dialog" : "menu"}
-      aria-expanded={modelPressed ? true : false}
-      open={modelPressed}
-      disabled={disabled}
-      // C6: model name is the sole visible cue for the active model, so use --cw-pi-text-secondary (kit secondary --cw-text-3 is 3.8:1)
-      className={cn("min-w-0 max-w-[240px]", C_SECONDARY_LABEL)}
-      onClick={!isStatic && (sheetMenus || popoverMenus || modelMenu == null) ? () => setModelOpen(!modelIsOpen) : undefined}
-      {...keepInputFocus}
-    />
-  )
-  const modelNode = hideModel
-    ? null
-    : (modelSlot ??
-      (!isStatic && !sheetMenus && !popoverMenus && modelMenu != null && !disabled ? (
-        <PiCMenu trigger={selector} open={modelIsOpen} onOpenChange={setModelOpen} side="top" align="end" sideOffset={triggerDrop + MENU_GAP}>
-          {modelMenu}
-        </PiCMenu>
-      ) : (
-        selector
-      )))
   const ghostStop = btn.ghostStop ? (
     <GhostIconButton
       data-cw-id="pi-composer-ghost-stop"
@@ -1079,7 +1007,6 @@ export function PiFollowUpComposer({
           <Fragment key="plus">{plus}</Fragment>,
           top,
           <div key="controls" className={cn("flex shrink-0 items-center", phone ? "gap-1.5" : "gap-2.5")}>
-            {modelNode}
             {effectiveVoiceSlot}
             {ghostStop}
             {action}
@@ -1143,7 +1070,7 @@ export function PiFollowUpComposer({
         // Lower layer: + / model · thinking ∨ ... [bare stop] black circle button
         <div key="bottom" className={cn("mt-auto flex min-w-0 items-center gap-2.5 px-2 pt-2 pb-2", phone && "gap-3 px-2 pb-2")}>
           {plus}
-          <div className="flex min-w-0 flex-1 items-center">{modelNode}</div>
+          <div className="min-w-0 flex-1" />
           {effectiveVoiceSlot}
           {ghostStop}
           {action}

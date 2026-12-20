@@ -3422,5 +3422,7 @@ export const KO: Record<string, string> = {
   "Tabletop controls": "테이블탑 제어",
   "Terminal quick keys": "터미널 빠른 키",
   "Quick commands": "빠른 명령",
-  "Approval required": "승인 필요"
+  "Approval required": "승인 필요",
+  "Continue typing…": "계속 입력…",
+  "Expand composer": "입력창 펼치기"
 }

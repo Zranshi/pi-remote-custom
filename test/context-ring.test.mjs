@@ -104,4 +104,10 @@ test("ring wiring (P7 B2f new UI): ComposerContainer computes contextReadout, Pi
   assert.match(container, /import \{ contextReadout \} from "@\/relay\/contextUsage"/)
   assert.match(container, /context: contextReadout\(relay\.usage\?\.contextUsage\)/)
   assert.match(statusRow, /PiContextRing/)
+  // Always-on: ring + percent label rendered whenever the window is trusted (no 70% gate)
+  assert.match(statusRow, /context != null && context\.trusted && typeof context\.percent === "number"/)
+  assert.match(statusRow, /<PiContextRing percent=\{context\.percent\} trusted showLabel/)
+  assert.doesNotMatch(statusRow, /context\.percent >= CONTEXT_WARN_PERCENT \?/)
+  // Delivery selector removed: messages always insert into current turn
+  assert.doesNotMatch(statusRow, /<PiDeliveryMenu/)
 })

@@ -3422,5 +3422,7 @@ export const ES: Record<string, string> = {
   "Tabletop controls": "Controles en modo sobremesa",
   "Terminal quick keys": "Teclas rápidas de terminal",
   "Quick commands": "Comandos rápidos",
-  "Approval required": "Aprobación requerida"
+  "Approval required": "Aprobación requerida",
+  "Continue typing…": "Seguir escribiendo…",
+  "Expand composer": "Expandir el cuadro de texto"
 }

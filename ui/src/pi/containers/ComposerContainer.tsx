@@ -6,7 +6,6 @@ import { ModelExplainerCard } from "@/components/kit/menu/ModelExplainerCard"
 import {
   PiAttachMenu,
   PiComposerDock,
-  PiDeliveryOptions,
   PiMenuCloseContext,
   PiMentionMenu,
   PiModelMenu,
@@ -35,10 +34,11 @@ import { isAndroidNative } from "@/platform/android"
 import { hapticImpact, hapticSelection, hapticWarning } from "@/platform/haptics"
 import { useSettingsEffectiveBool } from "@/pi/settings/pages/settingsWriteHooks"
 import { rememberMobileSettingsPage, rememberSettingsPage } from "@/pi/settings/rememberPage"
-import { useTranscriptStick } from "@/pi/hooks/useTranscriptStick"
+import { piTranscriptStick, useTranscriptStick } from "@/pi/hooks/useTranscriptStick"
 import { changesOfSessionCached, createChangesCache } from "@/components/pi/composer/sessionChanges"
 import { mentionPathsIn } from "@/components/pi/composer/mentionInline"
 import { queueEditInvalidationOf, sharedSendNowLock } from "@/components/pi/composer/queueGuard"
+import { composerCollapsedOf } from "@/pi/model/composerCollapse"
 import { composerTriggerOf, slashMenuGroups } from "@/pi/model/composerInput"
 import { composerViewOf, PI_SLOW_ACK_MS } from "@/pi/model/composerView"
 import { modelContextWindowOf, modelExplainerOf } from "@/pi/model/models"
@@ -360,7 +360,7 @@ function useQueue(relay: Relay) {
       void relay.cancelSchedule(id).catch(fail)
     },
     onScheduleCreate: (input: ScheduleCreateInput) => relay.createSchedule(input),
-    scheduleSegment: (relay.sendMode === "follow_up" ? "follow_up" : "steer") as "steer" | "follow_up",
+    scheduleSegment: "steer" as const,
     count:
       relay.remoteQueue.items.filter((i) => i.status === "pending").length +
       relay.queue.steering.length +
@@ -447,7 +447,7 @@ function useSlashCommands(p: PiContainerProps, resources: ResourceCommand[]) {
     const text = resourceCommandText(command.name, arg)
     if (!text) return
     try {
-      await relay.runCommand("prompt", resourceExecArgs(text, { busy: relay.busy, followUp: relay.sendMode === "follow_up" }))
+      await relay.runCommand("prompt", resourceExecArgs(text, { busy: relay.busy, followUp: false }))
       noteSlashCommandUsed(command.name)
       relay.setDraft("")
       relay.notify(tpl`Executed /${command.name}`)
@@ -824,6 +824,8 @@ export function ComposerContainer(props: PiContainerProps & { extras?: PiSession
   const isStatic = usePiStatic()
   const now = useNow(1000)
   const stick = useTranscriptStick()
+  const [composerManuallyExpanded, setComposerManuallyExpanded] = useState(false)
+  const prevComposerCollapsed = useRef(false)
   const branch = useGitBranch(relay)
   const resources = useSlashResources(relay)
   const usageOrder = useSlashUsageOrder()
@@ -862,8 +864,8 @@ export function ComposerContainer(props: PiContainerProps & { extras?: PiSession
     copy: extras?.statusCopy,
     turnError,
   })
-  // Phone session header subtitle already shows device name (PhoneApp → MobileNavShell sessionSubtitle); omit duplicate under box, keep branch
-  const status = phone && !isStatic && view.status.device ? { ...view.status, device: undefined } : view.status
+  // Device segment removed everywhere; the status row carries only note / branch / extras.
+  const status = view.status
 
   /* ---------- tray ---------- */
   const items = relay.transcript.items
@@ -893,7 +895,6 @@ export function ComposerContainer(props: PiContainerProps & { extras?: PiSession
     remoteQueue: relay.remoteQueue.items,
     localQueue: relay.queue,
     outbox: relay.outbox,
-    terminals: liveOnline ? relay.terminalItems : [],
     changes,
     scheduled: queue.schedules,
     linkOk,
@@ -938,10 +939,10 @@ export function ComposerContainer(props: PiContainerProps & { extras?: PiSession
       else act.openMenu({ id })
       return
     }
-    if (kind !== "terminal" && kind !== "changes") return
-    // Terminal / Changes: desktop toggles right pane; phone pushes page (PhoneApp switches whole page by ui.pane)
-    if (phone) act.setPane(kind)
-    else act.setPane(ui.pane === kind ? null : kind)
+    if (kind !== "changes") return
+    // Changes: desktop toggles right pane; phone pushes page (PhoneApp switches whole page by ui.pane)
+    if (phone) act.setPane("changes")
+    else act.setPane(ui.pane === "changes" ? null : "changes")
   }
   const panel =
     phone || !menuId ? undefined : menuId === PI_UI_IDS.tasks && hasTasksPill ? (
@@ -1218,6 +1219,62 @@ export function ComposerContainer(props: PiContainerProps & { extras?: PiSession
 
   const voiceRecSeconds = Math.floor(Math.max(0, dictation.recordingMs) / 1000)
   const voiceTimerLabel = `${Math.floor(voiceRecSeconds / 60)}:${String(voiceRecSeconds % 60).padStart(2, "0")}`
+  // Reading mode: tuck the composer when the transcript is scrolled far up into history (desktop + phone).
+  // Tap the pill to expand only (no focus/keyboard); reaching the bottom does not auto-expand.
+  const desiredComposerCollapsed = composerCollapsedOf({
+    farUp: stick.farUp,
+    manuallyExpanded: composerManuallyExpanded,
+    keyboardOpen,
+    blockedByApproval: ui.blockedBy === "approval",
+    voiceBusy: dictation.listening || dictation.transcribing,
+    overlayOpen: !!ui.menu || !!ui.sheet || !!ui.dialog || ui.paletteOpen || ui.search !== null,
+    isStatic,
+  })
+  // One-shot animation state machine: an upward scroll triggers a complete collapse animation; tapping the pill
+  // triggers a complete expand animation. Intermediate changes wait until the current 200ms animation finishes,
+  // so scrolling never stops or reverses an animation halfway (no flicker/partial state).
+  const [composerCollapsed, setComposerCollapsed] = useState(false)
+  const collapseAnimRef = useRef({ current: false, pending: false, locked: false, timer: null as number | null })
+  useEffect(() => {
+    const a = collapseAnimRef.current
+    a.pending = desiredComposerCollapsed
+    const run = () => {
+      if (a.locked || a.current === a.pending) return
+      a.locked = true
+      a.current = a.pending
+      setComposerCollapsed(a.current)
+      a.timer = window.setTimeout(() => {
+        a.timer = null
+        a.locked = false
+        run()
+      }, 200)
+    }
+    run()
+  }, [desiredComposerCollapsed])
+  useEffect(
+    () => () => {
+      const a = collapseAnimRef.current
+      if (a.timer != null) window.clearTimeout(a.timer)
+    },
+    [],
+  )
+  useEffect(() => {
+    // Tapping the pill expands the composer; any subsequent upward scroll past the collapse threshold collapses it again.
+    if (!composerManuallyExpanded) return
+    return piTranscriptStick.onScrollUp(() => setComposerManuallyExpanded(false))
+  }, [composerManuallyExpanded])
+  useEffect(() => {
+    setComposerManuallyExpanded(false)
+  }, [roomId])
+  useEffect(() => {
+    // Re-pin only if the composer was expanded while already at the bottom; never jump when expanding in history.
+    if (prevComposerCollapsed.current && !composerCollapsed && !stick.scrollDown) stick.onScrollDown()
+    prevComposerCollapsed.current = composerCollapsed
+  }, [composerCollapsed, stick.scrollDown, stick.onScrollDown])
+  const expandComposer = () => {
+    // Expand only: do not focus the textarea or open the keyboard.
+    setComposerManuallyExpanded(true)
+  }
   const relayVoiceBanner =
     dictationAllowed && dictation.mode === "relay" && (dictation.listening || dictation.transcribing) ? (
       <div
@@ -1295,6 +1352,8 @@ export function ComposerContainer(props: PiContainerProps & { extras?: PiSession
         scrollDown={stick.scrollDown}
         newCount={stick.newCount}
         onScrollDown={stick.onScrollDown}
+        collapsed={composerCollapsed}
+        onExpand={expandComposer}
         panel={panel}
         onPanelClose={act.closeMenu}
         status={status}
@@ -1376,9 +1435,6 @@ export function ComposerContainer(props: PiContainerProps & { extras?: PiSession
           ) : undefined
         }
         keyboardOpen={keyboardOpen}
-        onDeliveryChange={(value) => relay.setSendMode(value)}
-        deliveryOpen={phone ? sheetId === C_IDS.delivery : undefined}
-        onDeliveryOpenChange={phone ? toggle(C_IDS.delivery) : undefined}
         menu={staticMenu}
         plusOpen={plusOpen}
         onPlusOpenChange={toggle(C_IDS.plus)}
@@ -1491,20 +1547,6 @@ export function ComposerSheets(p: PiContainerProps) {
             onConfigureModels={isStatic ? undefined : openModelConfigure}
           />
         </SheetHost>
-      </PiSheet>
-    )
-  } else if (sheetId === C_IDS.delivery) {
-    sheet = (
-      <PiSheet title={t("When pi is busy, send message")} bodyClassName="px-2" onOpenChange={onOpenChange} returnFocus={byCwId("pi-delivery")}>
-        <PiDeliveryOptions
-          variant="phone"
-          bare
-          value={relay.sendMode === "follow_up" ? "follow_up" : "steer"}
-          onValueChange={(value) => {
-            relay.setSendMode(value)
-            close()
-          }}
-        />
       </PiSheet>
     )
   } else if (sheetId === C_IDS.queue && hasQueuePanelItems) {

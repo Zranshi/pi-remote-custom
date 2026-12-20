@@ -58,7 +58,6 @@ import {
   MAX_PENDING_IMAGES,
   SEND_MODE_KEY,
   deliveryPlan,
-  parseSendMode,
   planSendImages,
   type ModelMeta,
   type SendMode,
@@ -605,13 +604,13 @@ export function useRelay() {
     }
     return needed
   }, [])
-  const [sendMode, setSendModeState] = useState<SendMode>(() => parseSendMode(safeStore.get(SEND_MODE_KEY)))
-  const sendModeRef = useRef<SendMode>(sendMode)
-  const setSendMode = useCallback((mode: SendMode) => {
-    const next = parseSendMode(mode)
-    sendModeRef.current = next
-    setSendModeState(next)
-    safeStore.set(SEND_MODE_KEY, next)
+  // Session delivery is fixed to "steer" (insert into current turn); stored follow_up values and other modes are ignored.
+  const [sendMode, setSendModeState] = useState<SendMode>("steer")
+  const sendModeRef = useRef<SendMode>("steer")
+  const setSendMode = useCallback((_mode: SendMode) => {
+    sendModeRef.current = "steer"
+    setSendModeState("steer")
+    safeStore.set(SEND_MODE_KEY, "steer")
   }, [])
   const [pendingImages, setPendingImagesState] = useState<SendImage[]>([])
   const pendingImagesRef = useRef<SendImage[]>([])

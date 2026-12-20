@@ -3422,5 +3422,7 @@ export const FR: Record<string, string> = {
   "Tabletop controls": "Commandes en mode posé",
   "Terminal quick keys": "Touches rapides du terminal",
   "Quick commands": "Commandes rapides",
-  "Approval required": "Approbation requise"
+  "Approval required": "Approbation requise",
+  "Continue typing…": "Continuer à écrire…",
+  "Expand composer": "Développer la zone de saisie"
 }

@@ -5,7 +5,7 @@
  *   - Remote dialog answers: useRelay sends dialog_answer_switch from useStylePrefs().dialogRemoteAnswer;
  *   - G1/G2 switches: useRelay sends ask_user_switch / approval_gate_switch from legacy askUserEnabled / approvalGateEnabled / approvalGateTier (same path);
  *   - Queue "Send now" interrupt vs wait for tool: legacy queueSend (steer = after current tool, interrupt = interrupt).
- * So these read the legacy key (the live effective value) and write both keys on change. Default busy delivery reads/writes relay.sendMode (same as composer selector).
+ * So these read the legacy key (the live effective value) and write both keys on change. Busy delivery is fixed to "steer" (insert into current turn): no selector or setting exists.
  */
 import type { PiUiVariant } from "../variants/types.ts"
 import type { PiApprovalGateTier, PiPrefs } from "./prefs.ts"
@@ -45,13 +45,13 @@ export type PiLegacyStylePrefs = {
 /** Font size has no field in model/prefs.ts yet (lane-requests/p5-c.md): fixed to "standard" for now */
 export const PI_FONT_SIZE_DEFAULT = "standard" as const
 
-export function settingsPrefsOf(prefs: PiPrefs, legacy: PiLegacyStylePrefs, sendMode: string | null | undefined): PiSettingsPrefs {
+export function settingsPrefsOf(prefs: PiPrefs, legacy: PiLegacyStylePrefs, _sendMode: string | null | undefined): PiSettingsPrefs {
   return {
     ui: "cursor",
     theme: prefs.theme,
     fontSize: PI_FONT_SIZE_DEFAULT,
     density: prefs.density,
-    busyDelivery: sendMode === "follow_up" ? "follow_up" : "steer",
+    busyDelivery: "steer",
     sendNow: legacy.queueSend === "steer" ? "after_tool" : "interrupt",
     dialogRemote: legacy.dialogRemoteAnswer ?? prefs.dialogRemoteAnswer,
     askUser: legacy.askUserEnabled ?? prefs.askUserEnabled,
@@ -73,10 +73,7 @@ export function settingsWritesOf(patch: Partial<PiSettingsPrefs>): PiSettingsWri
   if (patch.theme) out.push({ kind: "pref", key: "theme", value: patch.theme })
   if (patch.density) out.push({ kind: "pref", key: "density", value: patch.density })
   if (patch.grouping) out.push({ kind: "pref", key: "grouping", value: patch.grouping })
-  if (patch.busyDelivery) {
-    out.push({ kind: "pref", key: "delivery", value: patch.busyDelivery })
-    out.push({ kind: "sendMode", value: patch.busyDelivery })
-  }
+  // busyDelivery is fixed to "steer" (insert into current turn); ignore any legacy patch.
   if (patch.sendNow) out.push({ kind: "legacy", patch: { queueSend: patch.sendNow === "after_tool" ? "steer" : "interrupt" } })
   if (patch.sound !== undefined) {
     out.push({ kind: "pref", key: "completionSound", value: patch.sound })

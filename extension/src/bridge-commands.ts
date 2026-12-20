@@ -109,7 +109,12 @@ export async function bridgeExecuteCommand(bridge: any, command: string, args: a
     case "get_messages": return bridge.cmdGetMessages(args);
     case "get_entries": return bridge.cmdGetEntries(args);
     case "get_all_tools": return bridge.cmdGetAllTools();
-    case "get_available_models": return bridge.cmdGetModels();
+    case "get_available_models": {
+      // pi builds its registry snapshot once at startup; reload models.json first so context-window / model edits
+      // made while the session was already running are reflected (no restart required).
+      await bridgeReloadModelRegistryQuietly(bridge);
+      return bridge.cmdGetModels();
+    }
     case "set_model":
       if (!args.provider || !args.modelId) throw new RemoteError("bad_args", "set_model requires provider and modelId");
       return await bridge.cmdSetModel(args);
@@ -395,6 +400,21 @@ function readThinkingSettings(bridge: any): { defaultThinkingLevel?: string; mod
     if (Object.keys(clean).length) out.modelThinkingLevels = clean;
   }
   return out;
+}
+
+/** Best-effort offline registry refresh before model reads; never throws, bounded by a short timeout. */
+export async function bridgeReloadModelRegistryQuietly(bridge: any, timeoutMs = 4000): Promise<boolean> {
+  const mr: any = bridge && bridge.ctx && bridge.ctx.modelRegistry;
+  if (!mr || typeof mr.refresh !== "function") return false;
+  try {
+    await Promise.race([
+      mr.refresh({ allowNetwork: false }),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function bridgeCmdGetModels(bridge: any) {

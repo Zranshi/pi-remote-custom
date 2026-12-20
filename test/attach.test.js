@@ -900,9 +900,9 @@ test("sessionId claims are tracked per session id: launching s1 does not block s
   // cwd launch is not blocked by sessionId claim
   const byDir = await ctl.launch({ cwd: "D:\\work\\app", source: "remote" });
   assert.equal(byDir.status, "started");
-  // Claim cleared once s1 comes online
+  // Claim stays while the launched session is tracked (the restart ledger reads it)
   ctl.observeRooms([{ id: "s1", cwd: "D:\\work\\app", online: true, deviceId: "dev-1" }]);
-  assert.equal(ctl.spawnedBySession.has("s1"), false);
+  assert.equal(ctl.spawnedBySession.has("s1"), true);
   // Claims older than 10 min expire and allow retry
   ctl.spawnedBySession.set("s2", { at: Date.now() - 11 * 60 * 1000 });
   const retry = await ctl.launch({ sessionId: "s2", source: "remote" });

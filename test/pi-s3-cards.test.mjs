@@ -96,8 +96,9 @@ describe("terminal card: collapses on completion, keeps failures open", () => {
     assert.match(tools, /export function splitExitTrailer\(/)
     assert.match(tools, /Command exited with code \(\\d\+\)/)
     assert.match(transcript, /const result = splitExitTrailer\(b\.outputText, b\.exitCode\)/)
-    assert.match(transcript, /exitCode=\{result\.exitCode\}/)
-    assert.match(transcript, /output=\{result\.output\}/)
+    assert.match(transcript, /const outputLines = \[result\.output\?\.replace/)
+    assert.match(transcript, /Failed · exit \$\{result\.exitCode\}/)
+    assert.match(transcript, /<PiBashLine/)
   })
 
   test("summary phrase strips leading cd <dir> && / ; before matching command", () => {
@@ -148,9 +149,9 @@ describe("liveExpandedOf: when failed terminal cards stay expanded", () => {
     assert.deepEqual(liveExpandedOf([user("u1"), reply("a1", [stopped]), reply("a2", [], "error", { errorMessage: "The operation was aborted." })], ENDED), [])
     assert.deepEqual(liveExpandedOf([user("u1"), reply("a1", [failed("probe"), stopped]), done("a2")], ENDED), [])
   })
-  test("running turn: failed card expands while last; collapses once next command starts", () => {
+  test("running turn: only a failed last command opens; running commands stay collapsed (Codex style)", () => {
     assert.deepEqual(liveExpandedOf([user("u1"), reply("a1", [failed("probe")], undefined, { live: true })], RUNNING), ["probe"])
-    assert.deepEqual(liveExpandedOf([user("u1"), reply("a1", [failed("probe"), bash("test", "input-available")], undefined, { live: true })], RUNNING), ["test"])
+    assert.deepEqual(liveExpandedOf([user("u1"), reply("a1", [failed("probe"), bash("test", "input-available")], undefined, { live: true })], RUNNING), [])
     assert.deepEqual(liveExpandedOf([user("u1"), reply("a1", [failed("probe")], undefined, { live: true })], { ...RUNNING, paneOpen: true }), [])
   })
   test("inspects only the latest turn with a reply; earlier turns stay collapsed", () => {
@@ -252,6 +253,11 @@ describe("retried failed turns: folds exact-match resend attempts into the retry
     assert.match(transcript, /showRetry=\{ti === retryTurn\}/)
     assert.match(transcript, /const retry = showRetry && replyMeta != null/, "omit retry on mid-turn auto-retry errors")
     assert.match(transcript, /replyMeta=\{null\}\s+showRetry=\{false\}/, "folded attempts omit action row and retry")
+    assert.equal(
+      (transcript.match(/data-pi-part="after-final" className="mt-\(--cw-space-6\)"/g) || []).length,
+      2,
+      "post-final summary rows get turn-level spacing so hover actions never overlap",
+    )
   })
 })
 
@@ -278,9 +284,11 @@ describe("running -> done: stable row alignment, thinking timer, auto-collapse",
 
   test("live thinking shows elapsed seconds; completed block collapses by default unless static", () => {
     assert.match(lines, /function ThinkingElapsed\(\{ since \}: \{ since: number \}\)/)
-    assert.match(lines, /const effective = userOpen \?\? \(live \|\| isStatic \? open : false\)/)
+    assert.match(lines, /const effective = userOpen \?\? \(isStatic \? !!open : false\)/)
     assert.doesNotMatch(lines, /endedHere/)
-    assert.match(transcript, /since=\{live \? thinkingSince\?\.get\(key\) : undefined\}/)
+    // Transcript never renders thinking at all: the block is skipped before PiThinking is reached
+    assert.match(transcript, /if \(b\.kind === "thinking"\) \{\s*i\+\+\s*continue\s*\}/)
+    assert.doesNotMatch(transcript, /<PiThinking\b/)
     assert.match(read("ui/src/pi/containers/TranscriptContainer.tsx"), /thinkingSince=\{thinkingSince\}/)
     // kit live header also renders duration
     const liveHead = thinkingKit.slice(thinkingKit.indexOf("const header = live ? ("), thinkingKit.indexOf(") : ("))
@@ -461,7 +469,7 @@ describe("round 4: partial inline markers (closeOpenInline)", () => {
     assert.match(transcript, /const CUT_STOPS = new Set\(\["aborted", "error", "length"\]\)/)
     assert.match(transcript, /if \(item\.live \|\| !CUT_STOPS\.has\(item\.stopReason \?\? ""\)\) return -1/)
     assert.match(transcript, /if \(b\.kind !== "text" && b\.kind !== "thinking"\) return -1/)
-    assert.equal((transcript.match(/cut=\{i === cutAt\}/g) ?? []).length, 2, "wired to both thinking and prose")
+    assert.equal((transcript.match(/cut=\{i === cutAt\}/g) ?? []).length, 1, "wired to prose only (thinking is never rendered)")
   })
 })
 
@@ -591,7 +599,7 @@ describe("round 5: turn duration with steered queued message", () => {
       { kind: "user", key: "e1", text: "reply received when seen", images: [], echo: "reply received when seen", cid: "c1", status: "awaiting" },
     ]
     assert.equal(turnStartOf(relayItems), T0)
-    assert.deepEqual(liveExpandedOf(relayItems, { running: true, waiting: false, paneOpen: false }), ["a1:0", "t1"])
+    assert.deepEqual(liveExpandedOf(relayItems, { running: true, waiting: false, paneOpen: false }), [])
     const failedTail = [...relayItems.slice(0, 2), { kind: "user", key: "e2", text: "x", images: [], echo: "x", failed: "Network disconnected" }]
     assert.equal(turnStartOf(failedTail), T0)
   })
@@ -997,6 +1005,17 @@ describe("stream English status and compact terminal card regressions", () => {
       theme,
       /\[data-pi-root\]\s+\[data-pi-part="terminal-card"\]:hover\s+\[data-pi-part="terminal-cmd-scrollbar"\][^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/s,
     )
+  })
+
+  test("bash tool rows use Codex-desktop compact Ran line, collapsed by default; thinking is never inside the fold", () => {
+    assert.match(lines, /export function PiBashLine\(/)
+    assert.match(lines, /data-pi-part="bash-line"/)
+    assert.match(lines, /\{running \? "Running" : "Ran"\}/)
+    assert.match(lines, /const effective = userOpen \?\? false/)
+    assert.doesNotMatch(transcript, /thinking×/)
+    assert.match(transcript, /foldedProcessItems\(turn, running\)/)
+    // thinking default collapsed even while live; static gallery still follows caller
+    assert.match(lines, /const effective = userOpen \?\? \(isStatic \? !!open : false\)/)
   })
 
   test("PiApprovalCard read-only state previews options with Enable web answering; inline custom input blocks blank submit", () => {

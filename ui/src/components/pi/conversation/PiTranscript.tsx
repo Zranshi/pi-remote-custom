@@ -16,21 +16,22 @@ import {
 import { SubagentRow } from "@/components/kit/stream/SubagentRow"
 import { AgentProse, ChatColumn, InlineLink } from "@/components/kit"
 import { cn } from "@/lib/utils"
-import { piAgoEn, piDuration, piThinkSeconds, piTokens } from "@/components/pi/shared/format"
+import { piAgoEn, piDuration, piTokens } from "@/components/pi/shared/format"
 import { usePiStatic } from "@/components/pi/shared/layers"
 import { usePiMotion } from "@/pi/hooks/useReducedMotion"
 import { usePiStickToBottom } from "@/pi/hooks/usePiStickToBottom"
+import { piTranscriptStick } from "@/pi/hooks/useTranscriptStick"
+import { PI_COMPOSER_COLLAPSE_AWAY_PX, scrollAwayPxOf } from "@/pi/model/composerCollapse"
 import { isOwnSendAppended, lastKeyOf, newItemsAfter, PI_TRANSCRIPT_WINDOW, showEarlierText, transcriptWindowOf } from "@/pi/model/transcriptWindow"
 import { PiTranscriptActionsContext, usePiTranscriptActions, type PiTranscriptActions } from "./actions"
 import { PiDiffCard } from "./PiDiffCard"
 import { PiProse } from "./PiProse"
 import { PiSelectionToolbar } from "./PiSelectionToolbar"
-import { PiExploreRows, PiReceipt, PiRunningLine, PiThinking, PiToolLine, PiTurnError } from "./PiStreamLines"
+import { PiBashLine, PiExploreRows, PiReceipt, PiRunningLine, PiToolLine, PiTurnError, PiTurnFold } from "./PiStreamLines"
 import { PiTerminalCard } from "./PiTerminalCard"
 import { PiImageGrid, PiReplyActions, PiUserTurn } from "./PiTurnParts"
 import { T_SECONDARY, TOUCH_44_TEXT } from "./styles"
 import {
-  bashPhrase,
   diffLineOf,
   editsOf,
   exploreRowOf,
@@ -38,7 +39,6 @@ import {
   otherDetail,
   readDetail,
   splitExitTrailer,
-  splitThinking,
   stopReasonText,
   stoppedEnd,
   streamToolStatus,
@@ -49,6 +49,14 @@ import {
   toolWeight,
 } from "./tools"
 import { itemEndOf, lastAssistantOf, retryTurnOf, runningTurnOf, splitTurns, turnDurationOf, turnViewsOf, type Turn } from "./turns"
+import {
+  finalReportItemOf,
+  foldedProcessItems,
+  persistentItemsAfterFinalReport,
+  persistentItemsBeforeFinalReport,
+  turnFoldOf,
+  visibleTextItems,
+} from "./turnFold"
 import type { PiAssistantItem, PiBlock, PiDensity, PiImagePart, PiItem, PiSubagent, PiToolBlock } from "@/components/pi/shared/types"
 import { tpl } from "../../../i18n/index.ts"
 
@@ -61,6 +69,8 @@ export interface PiTranscriptHandle {
 export interface PiStickChange {
   atBottom: boolean
   newCount: number
+  /** Latched after scrolling up at least PI_COMPOSER_COLLAPSE_AWAY_PX (drives reading-mode composer collapse; bottom does not reset it) */
+  farUp?: boolean
 }
 
 /** Clicked an image in the transcript: images = gallery group, index = clicked index, el = clicked element (focus return target, design §4.7). */
@@ -205,6 +215,9 @@ function PiTranscriptLive(props: PiTranscriptProps) {
   /** Last item when leaving bottom: key + index at that moment (falls back to index if key is replaced in place, O-R1). */
   const [mark, setMark] = useState<{ key: string; at: number } | null>(null)
   const [shownKey, setShownKey] = useState(sessionKey)
+  const [farUp, setFarUp] = useState(false)
+  const farUpRef = useRef(false)
+  const lastScrollTopRef = useRef(0)
   // Session switch: reset render window to 300 and clear new-message counter (adjust state during render per React docs).
   const switched = sessionKey !== shownKey
   if (switched) {
@@ -247,6 +260,25 @@ function PiTranscriptLive(props: PiTranscriptProps) {
       if (!autoScrollRef.current) release()
     }
     attach(scroller, content)
+    let measureFar: (() => void) | null = null
+    if (scroller) {
+      lastScrollTopRef.current = scroller.scrollTop
+      measureFar = () => {
+        const top = scroller.scrollTop
+        const movedUp = top < lastScrollTopRef.current - 2
+        lastScrollTopRef.current = top
+        const away = scrollAwayPxOf(scroller)
+        // One-way latch: an upward scroll past the threshold collapses the composer; scrolling back to the bottom
+        // never auto-expands it (only tapping the compact pill expands). Layout height changes can never flip it.
+        if (!farUpRef.current && movedUp && away >= PI_COMPOSER_COLLAPSE_AWAY_PX) {
+          farUpRef.current = true
+          setFarUp(true)
+        }
+        if (movedUp && farUpRef.current && away >= PI_COMPOSER_COLLAPSE_AWAY_PX) piTranscriptStick.notifyScrollUp()
+      }
+      measureFar()
+      scroller.addEventListener("scroll", measureFar, { passive: true })
+    }
     // When autoScroll is off, growing content will not scroll automatically; keep contentRef so manual "Scroll to bottom" and newCount still work.
     const ro =
       content && typeof ResizeObserver !== "undefined"
@@ -256,6 +288,7 @@ function PiTranscriptLive(props: PiTranscriptProps) {
         : null
     if (ro && content) ro.observe(content)
     return () => {
+      if (scroller && measureFar) scroller.removeEventListener("scroll", measureFar)
       ro?.disconnect()
       attach(null, null)
       scrollerRef.current = null
@@ -269,7 +302,12 @@ function PiTranscriptLive(props: PiTranscriptProps) {
     if (prevShown.current === shownKey) return
     prevShown.current = shownKey
     const scroller = scrollerRef.current
-    if (scroller) scroller.scrollTop = scroller.scrollHeight
+    if (scroller) {
+      scroller.scrollTop = scroller.scrollHeight
+      lastScrollTopRef.current = scroller.scrollTop
+    }
+    farUpRef.current = false
+    setFarUp(false)
     if (autoScrollRef.current) scrollToBottom(true)
     else release()
     if (pageTransitionMs > 0) contentRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: SWITCH_FADE_MS, easing: "ease-out" })
@@ -303,8 +341,8 @@ function PiTranscriptLive(props: PiTranscriptProps) {
     onStick.current = onStickChange
   })
   useEffect(() => {
-    onStick.current?.({ atBottom: stick.atBottom, newCount })
-  }, [stick.atBottom, newCount])
+    onStick.current?.({ atBottom: stick.atBottom, newCount, farUp })
+  }, [stick.atBottom, newCount, farUp])
   useImperativeHandle(ref, () => ({ scrollToBottom: () => scrollToBottom() }), [scrollToBottom])
 
   const stickData = { "data-pi-stick": stick.atBottom ? "bottom" : "free", "data-pi-new-count": String(newCount) }
@@ -383,6 +421,23 @@ function TranscriptContent({ src, items, hidden, nextPage, onShowEarlier, onOpen
   const fold = useMemo(() => new Set(folded), [folded])
   const runningTurn = runningTurnOf(turns, running != null)
   const retryTurn = retryTurnOf(turns, running != null)
+  const activeHasFold = runningTurn >= 0 && turns[runningTurn] != null && turnFoldOf(turns[runningTurn]).hasProcess
+  const renderItem = (item: PiItem, opts: { replyMeta?: string | null; subagentSlot?: ReactNode; thinkingSince?: ReadonlyMap<string, number>; showRetry?: boolean } = {}) => (
+    <ItemView
+      key={item.key}
+      item={item}
+      variant={variant}
+      density={density}
+      open={open}
+      fold={fold}
+      foldLong={foldLong}
+      subagentSlot={opts.subagentSlot ?? null}
+      replyMeta={opts.replyMeta ?? null}
+      thinkingSince={opts.thinkingSince}
+      showRetry={opts.showRetry ?? false}
+      onOpenImage={openImage}
+    />
+  )
   const renderAttemptItem = (item: PiItem) => (
     <ItemView
       key={item.key}
@@ -415,46 +470,78 @@ function TranscriptContent({ src, items, hidden, nextPage, onShowEarlier, onOpen
         // Turn duration start/end rules live in turnDurationOf (turns.ts): when a queued message interrupts, the previous turn ends at injection time.
         const duration = isRunningTurn ? null : turnDurationOf(turns, ti)
         const lastAssistant = lastAssistantOf(turn)
+        const foldInfo = turnFoldOf(turn)
+        const afterFinal = persistentItemsAfterFinalReport(turn)
+        const afterFinalKeys = new Set(afterFinal.map((item) => item.key))
         const hasTurnText = turn.rest.some(
           (it) => it.kind === "assistant" && it.blocks.some((b) => b.kind === "text" && b.text.trim().length > 0),
         )
+        const startAt =
+          turn.user?.timestamp ??
+          turn.rest.find((it): it is PiAssistantItem => it.kind === "assistant")?.startedAt ??
+          lastAssistant?.timestamp ??
+          null
         let subagentsPlaced = !isRunningTurn || !subagents || subagents.length === 0
         return (
           // 24px gap between turns (collapses with user card top 16px), visibly wider than intra-turn 6/8px spacing.
           <div key={turn.user?.key ?? `t${ti}`} data-pi-part="turn" className={cn("group/turn", vi > 0 && "mt-(--cw-space-6)")}>
             {turn.user && <PiUserTurn item={turn.user} imageHeight={phone ? 120 : 160} onOpenImage={openImage} />}
-            {duration != null && duration > 0 && <PiReceipt>Worked for {piDuration(duration, { zero: true })}</PiReceipt>}
+            {!foldInfo.hasProcess && duration != null && duration > 0 && <PiReceipt>Worked for {piDuration(duration, { zero: true })}</PiReceipt>}
             {attempts.length > 0 && <RetriedAttempts attempts={attempts} retrying={isRunningTurn} renderItem={renderAttemptItem} />}
             <TurnTextContext.Provider value={hasTurnText}>
-              {turn.rest.map((item) => {
-                let sub: ReactNode = null
-                if (!subagentsPlaced && item.kind === "assistant") {
-                  subagentsPlaced = true
-                  sub = <SubagentRows subagents={subagents ?? []} now={now} />
-                }
-                return (
-                  <ItemView
-                    key={item.key}
-                    item={item}
-                    variant={variant}
-                    density={density}
-                    open={open}
-                    fold={fold}
-                    foldLong={foldLong}
-                    subagentSlot={sub}
-                    replyMeta={!isRunningTurn && item === lastAssistant ? replyMeta(item, now) : null}
-                    thinkingSince={isRunningTurn && item === lastAssistant ? thinkingSince : undefined}
-                    showRetry={ti === retryTurn}
-                    onOpenImage={openImage}
-                  />
-                )
-              })}
+              {foldInfo.hasProcess ? (
+                <FoldedTurnContent
+                  turn={turn}
+                  foldInfo={foldInfo}
+                  running={isRunningTurn}
+                  duration={duration}
+                  startAt={startAt}
+                  now={now}
+                  subagents={subagents}
+                  finalReport={finalReportItemOf(turn)}
+                  finalReplyMeta={!isRunningTurn && lastAssistant ? replyMeta(lastAssistant, now) : null}
+                  thinkingSince={isRunningTurn ? thinkingSince : undefined}
+                  showRetry={ti === retryTurn}
+                  renderItem={renderItem}
+                />
+              ) : (
+                <>
+                  {turn.rest.filter((item) => !afterFinalKeys.has(item.key)).map((item) => {
+                    let sub: ReactNode = null
+                    if (!subagentsPlaced && item.kind === "assistant") {
+                      subagentsPlaced = true
+                      sub = <SubagentRows subagents={subagents ?? []} now={now} />
+                    }
+                    return (
+                      <ItemView
+                        key={item.key}
+                        item={item}
+                        variant={variant}
+                        density={density}
+                        open={open}
+                        fold={fold}
+                        foldLong={foldLong}
+                        subagentSlot={sub}
+                        replyMeta={!isRunningTurn && item === lastAssistant ? replyMeta(item, now) : null}
+                        thinkingSince={isRunningTurn && item === lastAssistant ? thinkingSince : undefined}
+                        showRetry={ti === retryTurn}
+                        onOpenImage={openImage}
+                      />
+                    )
+                  })}
+                  {afterFinal.length > 0 ? (
+                    <div data-pi-part="after-final" className="mt-(--cw-space-6)">
+                      {afterFinal.map((item) => renderItem(item, { showRetry: false }))}
+                    </div>
+                  ) : null}
+                </>
+              )}
             </TurnTextContext.Provider>
-            {!subagentsPlaced && <SubagentRows subagents={subagents ?? []} now={now} />}
+            {!foldInfo.hasProcess && !subagentsPlaced && <SubagentRows subagents={subagents ?? []} now={now} />}
           </div>
         )
       })}
-      {running && running.line !== false && (
+      {running && running.line !== false && !(activeHasFold && runningTone !== "retry") && (
         <PiRunningLine
           label={runningLabel}
           tone={runningTone}
@@ -490,6 +577,90 @@ function SubagentRows({ subagents, now }: { subagents: readonly PiSubagent[]; no
           </span>
         </div>
       ))}
+    </>
+  )
+}
+
+type FoldRenderOptions = {
+  replyMeta?: string | null
+  subagentSlot?: ReactNode
+  thinkingSince?: ReadonlyMap<string, number>
+  showRetry?: boolean
+}
+
+/** One folded turn (pi-tidy style): summary row stays visible, click opens the full process. */
+function FoldedTurnContent({
+  turn,
+  foldInfo,
+  running,
+  duration,
+  startAt,
+  now,
+  subagents,
+  finalReport,
+  finalReplyMeta,
+  thinkingSince,
+  showRetry,
+  renderItem,
+}: {
+  turn: Turn
+  foldInfo: ReturnType<typeof turnFoldOf>
+  running: boolean
+  duration: number | null
+  startAt: number | null
+  now: number
+  subagents?: readonly PiSubagent[]
+  finalReport: PiAssistantItem | null
+  finalReplyMeta: string | null
+  thinkingSince?: ReadonlyMap<string, number>
+  showRetry: boolean
+  renderItem: (item: PiItem, opts?: FoldRenderOptions) => ReactNode
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    // A run settles: fold it back to the compact summary.
+    if (wasRunning.current && !running) setExpanded(false)
+    wasRunning.current = running
+  }, [running])
+
+  const elapsed = running ? (startAt != null ? Math.max(0, now - startAt) : null) : duration
+  const timeText = elapsed != null ? piDuration(elapsed, { zero: true }) : null
+  const label = running ? (timeText ? `running ${timeText}` : "running") : timeText ? `took ${timeText}` : "completed"
+  const parts: string[] = []
+  if (foldInfo.calls > 0) parts.push(`${foldInfo.calls} ${foldInfo.calls === 1 ? "call" : "calls"}`)
+  for (const each of foldInfo.counts) parts.push(`${each.name}×${each.count}`)
+  if (foldInfo.failed > 0) parts.push(`${foldInfo.failed} failed`)
+  const detail = parts.join(" · ")
+  const lastAssistant = lastAssistantOf(turn)
+  const afterFinal = persistentItemsAfterFinalReport(turn)
+
+  return (
+    <>
+      <PiTurnFold label={label} detail={detail || undefined} running={running} open={expanded} onOpenChange={setExpanded}>
+        {expanded
+          ? foldedProcessItems(turn, running).map((item) =>
+              renderItem(item, {
+                thinkingSince: running && item === lastAssistant ? thinkingSince : undefined,
+                showRetry: false,
+              }),
+            )
+          : null}
+      </PiTurnFold>
+      {subagents && subagents.length > 0 ? <SubagentRows subagents={subagents} now={now} /> : null}
+      {persistentItemsBeforeFinalReport(turn).map((item) => renderItem(item, { showRetry: false }))}
+      {running
+        ? expanded
+          ? null
+          : visibleTextItems(turn).map((item) => renderItem(item, { showRetry: false }))
+        : finalReport
+          ? renderItem(finalReport, { replyMeta: finalReplyMeta, showRetry })
+          : null}
+      {afterFinal.length > 0 ? (
+        <div data-pi-part="after-final" className="mt-(--cw-space-6)">
+          {afterFinal.map((item) => renderItem(item, { showRetry: false }))}
+        </div>
+      ) : null}
     </>
   )
 }
@@ -616,7 +787,6 @@ function AssistantView({
   foldLong,
   subagentSlot,
   replyMeta,
-  thinkingSince,
   showRetry,
   onOpenImage,
 }: Omit<ItemViewProps, "item"> & { item: PiAssistantItem }) {
@@ -640,25 +810,7 @@ function AssistantView({
     const b = blocks[i]
     const key = `${item.key}:${i}`
     if (b.kind === "thinking") {
-      if (!b.text.trim()) {
-        i++
-        continue
-      }
-      const live = isLiveTail(blocks, i, item.live)
-      const { phase, body } = splitThinking(b.text)
-      out.push(
-        <PiThinking
-          key={key}
-          status={live ? "live" : "done"}
-          duration={!live && b.observedMs != null ? piThinkSeconds(b.observedMs) : undefined}
-          since={live ? thinkingSince?.get(key) : undefined}
-          phase={phase}
-          body={body}
-          open={live || open.has(key)}
-          cut={i === cutAt}
-        />,
-      )
-      placeSub()
+      // Thinking is never rendered in the transcript (no "Thought for …" rows, live or done); skip the block entirely.
       i++
       continue
     }
@@ -749,37 +901,40 @@ function AssistantView({
         )
     } else if (w === "terminal") {
       const command = toolCommand(b)
-      if (status === "denied" || status === "timed_out" || status === "aborted") {
-        // Commands that never produced output: one gray line + trailing reason.
-        const sec = timeoutSeconds(b)
-        out.push(
-          <PiToolLine
-            key={key}
-            verb={bashPhrase(command)}
-            // Monospace raw command matching terminal card header styling.
-            detail={<span className="font-(family-name:--cw-font-mono) text-(length:--cw-text-code)">{command}</span>}
-            trailing={status === "denied" ? "Denied" : status === "aborted" ? "Cancelled" : sec != null ? `Timed out (${sec}s)` : "Timed out"}
-          />,
-        )
-      } else {
-        const result = splitExitTrailer(b.outputText, b.exitCode)
-        out.push(
-          <PiTerminalCard
-            key={key}
-            phrase={bashPhrase(command)}
-            command={command}
-            status={status}
-            exitCode={result.exitCode}
-            output={result.output}
-            stderr={b.stderr}
-            open={density !== "compact" && (open.has(b.id) || density === "detailed")}
-            // Running card shows only the last 4 lines inline (stick-to-bottom); full output lives in the terminal pane (§1.8: one expanded view per command).
-            tailLines={status === "running" ? 4 : open.has(b.id) ? undefined : 10}
-            outputMaxHeight={phone ? 160 : 180}
-            wrap={phone}
-          />,
-        )
-      }
+      const result = splitExitTrailer(b.outputText, b.exitCode)
+      const outputLines = [result.output?.replace(/\n$/, ""), b.stderr?.replace(/\n$/, "")].filter((line): line is string => !!line)
+      const output = outputLines.length > 0 ? outputLines.join("\n") : undefined
+      const sec = timeoutSeconds(b)
+      const trailing =
+        status === "failed"
+          ? result.exitCode != null
+            ? `Failed · exit ${result.exitCode}`
+            : "Failed"
+          : status === "denied"
+            ? "Denied"
+            : status === "aborted"
+              ? "Cancelled"
+              : status === "timed_out"
+                ? sec != null
+                  ? `Timed out (${sec}s)`
+                  : "Timed out"
+                : undefined
+      // Codex desktop style: compact gray "Ran <command>" line, collapsed by default; output expands below on click.
+      out.push(
+        <PiBashLine
+          key={key}
+          command={command}
+          running={status === "running"}
+          trailing={trailing}
+          trailingTone={status === "failed" ? "error" : "muted"}
+        >
+          {output ? (
+            <pre className="max-h-60 overflow-y-auto rounded-(--cw-radius-input) bg-(--cw-code-chip-bg) px-2.5 py-2 font-(family-name:--cw-font-mono) text-(length:--cw-text-code) leading-[1.5] whitespace-pre-wrap text-(--cw-text-2) [overflow-wrap:anywhere]">
+              {output}
+            </pre>
+          ) : undefined}
+        </PiBashLine>,
+      )
     } else if (w === "diff") {
       const path = toolPath(b)
       const patch = b.details?.patch

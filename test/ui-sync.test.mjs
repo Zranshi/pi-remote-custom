@@ -1448,8 +1448,8 @@ test("chapter-5 delivery/lock: S4 routes by sendMode (default auto), locks befor
   const relay = readFileSync(new URL("../ui/src/relay/useRelay.ts", import.meta.url), "utf8")
   assert.match(relay, /const plan = deliveryPlan\(sendModeRef\.current, busyRef\.current\)/)
   assert.equal(relay.includes("planForSend("), false, "no longer hardcodes busy->follow_up")
-  assert.match(relay, /parseSendMode\(safeStore\.get\(SEND_MODE_KEY\)\)/, "restores sendMode from localStorage, default auto")
-  assert.match(relay, /sendModeRef\.current = next/)
+  assert.match(relay, /useState<SendMode>\("steer"\)/, "session delivery is fixed to steer (insert into current turn)")
+  assert.match(relay, /sendModeRef\.current = "steer"/)
   assert.equal(relay.includes('deliveryPlan("auto", busyRef.current)'), false, "must not revert to hardcoded auto+busy")
   assert.match(relay, /sendLock\.current\.acquire\(cid\)/)
   assert.ok(

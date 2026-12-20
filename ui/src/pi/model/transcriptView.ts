@@ -6,6 +6,7 @@
  * - Default expansion (inferred, matching replica screens): while a turn runs with no pending approval and right pane closed, expand this turn's thinking blocks and running terminal cards
  *   (when pane is open, terminal output expands in the terminal view, §1.8 one place per command); failed terminal cards expand only when stderr still matters:
  *   turn ended with error, or it is the last command in the turn (earlier failures bypassed by the agent stay collapsed; see liveExpandedOf).
+ * Thinking blocks and running commands are never auto-expanded (Codex-desktop style: everything starts collapsed).
  */
 import { isLiveThinking, toolDisplayState, type Block, type Item } from "../../relay/transcript.ts"
 import { turnErrorOf } from "./turnError.ts"
@@ -181,10 +182,9 @@ export function liveExpandedOf(items: readonly Item[], input: PiExpandInput): st
     for (let i = last[0]; i < last[1]; i++) {
       const it = items[i]
       if (it.kind !== "assistant") continue
-      it.blocks.forEach((block, index) => {
-        if (block.kind === "thinking" && block.text.trim()) out.push(thinkingKey(it.key, index))
-        else if (isTerminalTool(block) && toolDisplayState(block) === "running") out.push(block.id)
-        else if (block === lastCommand && isFailedCard(block)) out.push(block.id)
+      it.blocks.forEach((block) => {
+        // Codex-desktop style: thinking and running commands stay collapsed while live; only a failed last command opens.
+        if (isTerminalTool(block) && block === lastCommand && isFailedCard(block)) out.push(block.id)
       })
     }
     return out

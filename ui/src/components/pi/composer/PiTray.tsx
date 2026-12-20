@@ -25,14 +25,20 @@ export interface PiTrayItem {
 export interface PiTrayProps extends Omit<ComponentProps<"div">, "children"> {
   variant: CVariant
   items: PiTrayItem[]
-  /** Rightmost circular outlined "scroll to bottom" button (shown only after scrolling up, hunt-og-render#8) */
-  scrollDown?: boolean
-  /** New-message count beside the scroll-to-bottom button (e.g. "3 new", inferred) */
-  newCount?: number
   /** P4: true = static mode; defaults to PiStaticContext */
   static?: boolean
   /** P4: pill click (tasks/queue toggle panel above tray; terminal/changes open right pane) */
   onItemClick?: (kind: PiTrayItem["kind"]) => void
+}
+
+export interface PiScrollDownFloatProps extends Omit<ComponentProps<"div">, "children"> {
+  variant: CVariant
+  /** Show the floating button after scrolling up */
+  show?: boolean
+  /** New-message count beside the scroll-to-bottom button (e.g. "3 new") */
+  newCount?: number
+  /** P4: true = static mode; defaults to PiStaticContext */
+  static?: boolean
   /** P4: click "scroll to bottom" */
   onScrollDown?: () => void
 }
@@ -43,12 +49,12 @@ const PANEL_KINDS: ReadonlySet<PiTrayItem["kind"]> = new Set(["tasks", "queue"])
 /**
  * Feature tray (design section 1.7, rule 5): a row of pills opening panels on demand; pills appear only when non-empty.
  * Desktop row 36 / pill 30; mobile row 44 / pill 32 (expanded vertically to 44 tap target), horizontally scrollable.
- * Composed from kit: ActionPillRow layout (arranged here to push scroll-to-bottom right), Pill, Spinner, DiffStat, RoundIconButton(scroll-down).
+ * Composed from kit: ActionPillRow layout, Pill, Spinner, DiffStat.
  */
-export function PiTray({ variant, items, scrollDown, newCount, static: staticProp, onItemClick, onScrollDown, className, ...rest }: PiTrayProps) {
+export function PiTray({ variant, items, static: staticProp, onItemClick, className, ...rest }: PiTrayProps) {
   const isStatic = usePiStatic(staticProp)
   const phone = variant === "phone"
-  if (items.length === 0 && !scrollDown) return null
+  if (items.length === 0) return null
   return (
     <div
       data-slot="pi-tray"
@@ -92,22 +98,44 @@ export function PiTray({ variant, items, scrollDown, newCount, static: staticPro
           </Pill>
         ))}
       </div>
-      {scrollDown && (
-        <span className="ml-auto inline-flex shrink-0 items-center gap-2">
-          {newCount ? (
-            <span className="text-(length:--cw-text-sm) text-[color:var(--cw-pi-text-secondary,var(--cw-text-3))]">
-              {newCount} new
-            </span>
-          ) : null}
-          <RoundIconButton
-            variant="scroll-down"
-            aria-label="Scroll to bottom"
-            data-cw-id="pi-tray-scroll-down"
-            size={phone ? 36 : "md"}
-            onClick={isStatic ? undefined : onScrollDown}
-          />
-        </span>
+    </div>
+  )
+}
+
+/**
+ * Independent floating "scroll to bottom" button, positioned above the composer dock so it never
+ * owns a full-width row or sits on a bottom-dock scrim. Shows "N new" beside the round button
+ * when new transcript items arrived while scrolled up.
+ */
+export function PiScrollDownFloat({ variant, show, newCount, static: staticProp, onScrollDown, className, ...rest }: PiScrollDownFloatProps) {
+  const isStatic = usePiStatic(staticProp)
+  const phone = variant === "phone"
+  if (!show) return null
+  return (
+    <div
+      data-pi-part="scroll-down-float"
+      className={cn(
+        "pointer-events-none absolute right-0 bottom-full z-(--cw-pi-z-raised) mb-2 flex items-center gap-2",
+        className,
       )}
+      {...rest}
+    >
+      {newCount ? (
+        <span
+          data-pi-part="scroll-down-new"
+          className="rounded-full border border-solid border-(--cw-border) bg-(--cw-surface)/90 px-2.5 py-1 text-(length:--cw-text-sm) leading-none text-(--cw-pi-text-secondary,var(--cw-text-3)) shadow-(--cw-shadow-float) backdrop-blur-md"
+        >
+          {newCount} new
+        </span>
+      ) : null}
+      <RoundIconButton
+        variant="scroll-down"
+        aria-label="Scroll to bottom"
+        data-cw-id="pi-tray-scroll-down"
+        size={phone ? 36 : "md"}
+        className="pointer-events-auto"
+        onClick={isStatic ? undefined : onScrollDown}
+      />
     </div>
   )
 }

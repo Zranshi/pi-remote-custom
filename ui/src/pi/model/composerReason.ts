@@ -19,7 +19,7 @@ export type PiComposerReason = {
   /** Status-row reason; null when none */
   note: string | null
   tone: PiReasonTone
-  /** false = container omits status.device (note already includes device name) */
+  /** false = container omits status.branch (note already includes device name) */
   showDevice: boolean
   /** false = visual only, not announced (PiStatusLine announces link state) */
   live: boolean
@@ -27,7 +27,7 @@ export type PiComposerReason = {
 
 /** Link state kind from useLinkState / linkView; only "ok" counts as connected */
 export type PiReasonLink = { kind: "ok" | "first" | "waiting" | "reconnecting" } | null | undefined
-/** Current session device; null if unknown. platform = relay-normalized platform (macos / windows / linux, or legacy darwin / win32), used to display This Mac / This PC / This Linux */
+/** Current session device; null if unknown (device segment no longer shown in the status row; name is used in status reasons only). */
 export type PiReasonDevice = { name: string; online: boolean; platform?: string | null } | null | undefined
 /**
  * State-machine id plus two facts outside composerMachine:

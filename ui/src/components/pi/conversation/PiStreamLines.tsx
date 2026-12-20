@@ -264,8 +264,8 @@ export function PiThinking({
     setShownStatus(status)
     setUserOpen(null)
   }
-  // Completed blocks default to collapsed without waiting for the whole turn to finish (same for pre-completed blocks); static mode follows caller default.
-  const effective = userOpen ?? (live || isStatic ? open : false)
+  // Interactive default is always collapsed (Codex-desktop style: expands only when the user clicks); static mode follows caller default.
+  const effective = userOpen ?? (isStatic ? !!open : false)
   const shownDuration = live ? (since != null && !isStatic ? <ThinkingElapsed since={since} /> : undefined) : duration
   return (
     <ThinkingBlock
@@ -306,6 +306,65 @@ function TrailingText({ text, tone, inFlex }: { text: string; tone: "muted" | "e
  * - With children (detail): header toggles collapse (› collapsed, ∨ expanded), details indented below. open sets default; user toggles win.
  * - With onOpen: detail segment (filename) is a button that opens the file pane instead of toggling.
  */
+/** Codex-desktop style bash row: compact gray "Ran <command>" line, collapsed by default; output expands on click. */
+export function PiBashLine({
+  command,
+  running,
+  trailing,
+  trailingTone = "muted",
+  children,
+}: {
+  command: string
+  running?: boolean
+  trailing?: string
+  trailingTone?: "muted" | "error"
+  children?: ReactNode
+}) {
+  const isStatic = usePiStatic()
+  const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const effective = userOpen ?? false
+  const shimmer = !!running && !isStatic
+  const head = (
+    <>
+      <span className="shrink-0 text-(--cw-text-2)">
+        <Shimmer on={shimmer}>{running ? "Running" : "Ran"}</Shimmer>
+      </span>
+      <span className="min-w-0 truncate font-(family-name:--cw-font-mono) text-(length:--cw-text-code) text-(--cw-pi-text-secondary,var(--cw-text-3))">
+        {command}
+      </span>
+      {trailing && <TrailingText text={trailing} tone={trailingTone} inFlex />}
+    </>
+  )
+  if (children == null) {
+    return (
+      <div
+        data-pi-part="bash-line"
+        data-state={running ? "running" : "done"}
+        className={cn(STREAM_TEXT, STREAM_INSET, STREAM_LINE_GAP, "flex min-w-0 items-center gap-1.5")}
+      >
+        {head}
+      </div>
+    )
+  }
+  return (
+    <Collapsible.Root
+      data-pi-part="bash-line"
+      data-state={running ? "running" : "done"}
+      open={effective}
+      onOpenChange={setUserOpen}
+      className={cn(STREAM_TEXT, STREAM_INSET, STREAM_LINE_GAP, TOUCH_44_TRIGGER)}
+    >
+      <Collapsible.Trigger className="group/tl inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left">
+        {head}
+        <PiDisclosure open={effective} className="group-hover/tl:text-(--cw-text-2)" />
+      </Collapsible.Trigger>
+      <Collapsible.Content data-pi-part="bash-output" className="mt-(--cw-space-1) pl-0.5">
+        {children}
+      </Collapsible.Content>
+    </Collapsible.Root>
+  )
+}
+
 export function PiToolLine({
   verb,
   detail,
@@ -381,6 +440,57 @@ export function PiToolLine({
         </>
       }
     />
+  )
+}
+
+/**
+ * Folded turn summary (pi-tidy style): the whole process of one turn folds behind a
+ * single clickable row; status and tool counts stay visible while folded.
+ */
+export function PiTurnFold({
+  label,
+  detail,
+  running,
+  open,
+  onOpenChange,
+  children,
+}: {
+  label: ReactNode
+  detail?: ReactNode
+  running?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  children?: ReactNode
+}) {
+  const isStatic = usePiStatic()
+  const effective = !!open
+  return (
+    <Collapsible.Root
+      data-pi-part="turn-fold"
+      data-state={running ? "running" : "done"}
+      open={effective}
+      onOpenChange={onOpenChange}
+      className={cn(STREAM_TEXT, STREAM_INSET, STREAM_LINE_GAP, TOUCH_44_TRIGGER)}
+    >
+      <Collapsible.Trigger className="group/tf inline-flex max-w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-0.5 text-left">
+        <span
+          className={cn(
+            "shrink-0",
+            running ? "text-(--cw-text-2)" : "text-(--cw-pi-text-secondary,var(--cw-text-3))",
+          )}
+        >
+          <Shimmer on={!!running && !isStatic}>{label}</Shimmer>
+        </span>
+        {detail != null && <span className={cn("min-w-0", T_SECONDARY)}>{detail}</span>}
+        <PiDisclosure open={effective} className="group-hover/tf:text-(--cw-text-2)" />
+      </Collapsible.Trigger>
+      <Collapsible.Content
+        data-pi-part="turn-fold-content"
+        className="mt-(--cw-space-1) ml-1 border-l border-(--cw-divider) pl-3"
+      >
+        {children}
+      </Collapsible.Content>
+    </Collapsible.Root>
   )
 }
 

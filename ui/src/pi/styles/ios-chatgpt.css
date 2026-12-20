@@ -438,14 +438,8 @@
   position: relative;
   background: transparent;
 }
-:root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-shell="phone"][data-pi-page="chat"] > [data-pi-dock]::before {
-  content: "";
-  position: absolute;
-  inset: -28px 0 0;
-  background: var(--ios-scrim-up);
-  pointer-events: none;
-  z-index: 0;
-}
+/* Keep the phone dock transparent above the composer: the old full-width scrim covered
+   transcript content behind the tray / floating scroll-to-bottom button. */
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-shell="phone"][data-pi-page="chat"] > [data-pi-dock] > * {
   position: relative;
   z-index: 1;

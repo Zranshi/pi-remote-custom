@@ -217,7 +217,7 @@ test("trayItemsOf: combined count excludes injected remote items; no suffix with
   assert.equal(queuePill(trayItemsOf({ ...base, remoteQueue: [{ status: "injected" }] })), undefined)
 })
 
-test("trayItemsOf: shows active pills only (tasks / subagents / queue / terminal); hides completed and static changes", () => {
+test("trayItemsOf: shows active pills only (tasks / subagents / queue) and never renders a terminal pill", () => {
   const items = trayItemsOf({
     ...base,
     taskList: [{ status: "completed" }, { status: "completed" }, { status: "in_progress" }, { status: "pending" }],
@@ -226,16 +226,14 @@ test("trayItemsOf: shows active pills only (tasks / subagents / queue / terminal
     terminals: [{ state: "running" }, { state: "succeeded" }],
     changes: { added: 12, removed: 4, files: [{}] },
   })
-  assert.deepEqual(items.map((x) => x.kind), ["tasks", "subagents", "queue", "terminal"])
+  assert.deepEqual(items.map((x) => x.kind), ["tasks", "subagents", "queue"])
   assert.equal(items[0].kind, "tasks")
   assert.equal(items[0].label, "Tasks 2/4")
   assert.equal(items[0].running, true)
   assert.equal(items[1].kind, "subagents")
   assert.equal(items[1].label, "Subagents 2")
   assert.equal(items[1].running, true)
-  assert.equal(items[3].kind, "terminal")
-  assert.equal(items[3].label, "Terminal 1")
-  assert.equal(items[3].running, true)
+  assert.deepEqual(trayItemsOf({ ...base, terminals: [{ state: "running" }] }), [])
   assert.deepEqual(trayItemsOf({ ...base, terminals: [{ state: "failed" }] }), [])
   assert.deepEqual(trayItemsOf({ ...base, terminals: [{ state: "succeeded" }] }), [])
   assert.deepEqual(trayItemsOf({ ...base, taskList: [{ status: "completed" }] }), [])

@@ -224,3 +224,4 @@ test("phone product mode checks new UI: safe area env(), 100vh -> 100dvh fallbac
   assert.match(composer, /16px on mobile/)
   assert.match(phoneRoute, /export const PHONE_PAGE_EASING = "cubic-bezier\(0\.32, 0\.72, 0, 1\)"/)
 })
+

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { CategoryNav as MarketplaceNav } from "@/components/kit/sidebar/CategoryNav"
-import { Switch, TextSelector } from "@/components/kit"
+import { Switch } from "@/components/kit"
 import { Check, ChevronRight, Play } from "@/components/kit/icons"
 import { PiCopyField, PiPlatformIcon, piDeviceStatusText, type PiDevice } from "@/components/pi/shared"
 import { UsageActivityPage, type UsageActivityRelayLike } from "@/pi/usage"
@@ -8,12 +8,10 @@ import { MobileNavSetting, type PiMobileNavMode } from "@/pi/mobile"
 import { usePiStatic } from "@/components/pi/shared/layers"
 import { cn } from "@/lib/utils"
 import { PI_UI_VARIANT_LIST } from "@/pi/variants/types"
-import { DELIVERY_LABEL, DENSITY_OPTIONS, FONT_OPTIONS, THEME_OPTIONS } from "./options"
+import { DENSITY_OPTIONS, FONT_OPTIONS, THEME_OPTIONS } from "./options"
 import type { CPrefs } from "./types"
-import { PiCMenu } from "./PiCMenu"
-import { PiDeliveryOptions } from "./PiComposerStatusRow"
 import { PiSegments } from "./PiDisplayOptions"
-import { C_ERROR, C_SECONDARY, TOUCH_44, type CVariant } from "./styles"
+import { C_ERROR, C_SECONDARY, type CVariant } from "./styles"
 import { t, tpl } from "../../../i18n/index.ts"
 
 /** P10: usage activity page follows app theme -- mirrors <html data-pi-theme> and syncs once on mount to avoid mount-order races */
@@ -253,15 +251,6 @@ export function PiSettingsSections({
       : change
         ? { checked: prefs[key], onCheckedChange: (v: boolean) => change({ [key]: v }) }
         : { defaultChecked: prefs[key] }
-  const busySelector = (
-    <TextSelector
-      tone="primary"
-      size={phone ? "lg" : "md"}
-      label={DELIVERY_LABEL[prefs.busyDelivery]}
-      aria-label={change ? tpl`When pi is busy, send message: ${DELIVERY_LABEL[prefs.busyDelivery]}, switch` : undefined}
-      className={cn(phone && TOUCH_44)}
-    />
-  )
   return (
     <div data-slot="pi-settings-sections" className="flex flex-col">
       <Group variant={variant} id="appearance" title={t("Appearance")}>
@@ -363,20 +352,6 @@ export function PiSettingsSections({
             onClick={act?.("enable-identity")}
           />
         ) : null}
-        <Row
-          variant={variant}
-          label={t("When pi is busy, send message")}
-          hint={t("Default delivery method; can also be changed temporarily below the input box")}
-          control={
-            change ? (
-              <PiCMenu trigger={busySelector} side="bottom" align="end" sideOffset={6}>
-                <PiDeliveryOptions variant={variant} value={prefs.busyDelivery} onValueChange={(v) => change({ busyDelivery: v })} />
-              </PiCMenu>
-            ) : (
-              busySelector
-            )
-          }
-        />
         <Row variant={variant} label={t("When you click “Send now” on a queued message")} hint={t("Messages queued on the web")} />
         <RadioRow
           variant={variant}

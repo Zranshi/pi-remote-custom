@@ -3422,5 +3422,7 @@ export const ZH_CN: Record<string, string> = {
   "Tabletop controls": "半折控台操作",
   "Terminal quick keys": "终端快捷键",
   "Quick commands": "快捷指令",
-  "Approval required": "等待审批"
+  "Approval required": "等待审批",
+  "Continue typing…": "继续输入…",
+  "Expand composer": "展开输入框"
 }

@@ -134,8 +134,8 @@ describe("model/transcriptView.ts: transcript -> PiTranscript", () => {
     const noStamp = [{ kind: "user", key: "u", text: "hi", images: [] }]
     assert.deepEqual(runningOf(noStamp, true, false), { since: null, line: true }, "never fabricates elapsed time without timestamp")
   })
-  test("liveExpandedOf expands active thinking + running terminal while running, collapsed when pane or approval is open", () => {
-    assert.deepEqual(liveExpandedOf(R1_STREAMING_ITEMS, { running: true, waiting: false, paneOpen: false }), ["a-r1-51:0", LIVE_TEST_ID])
+  test("liveExpandedOf keeps thinking and running terminal collapsed while running (Codex-desktop style); pane/approval stays empty", () => {
+    assert.deepEqual(liveExpandedOf(R1_STREAMING_ITEMS, { running: true, waiting: false, paneOpen: false }), [])
     assert.deepEqual(liveExpandedOf(R1_STREAMING_ITEMS, { running: true, waiting: false, paneOpen: true }), [])
     assert.deepEqual(liveExpandedOf(CONVO_APPROVAL, { running: true, waiting: true, paneOpen: false }), [])
   })

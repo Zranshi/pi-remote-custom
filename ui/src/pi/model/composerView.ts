@@ -39,7 +39,7 @@ export type PiComposerViewInput = {
   loaded: boolean
   /** S2 exceeded 200ms without ack (timed by container) */
   slowAck?: boolean
-  /** relay.busy: shows delivery selector and trailing Spinner while running */
+  /** relay.busy: shows trailing Spinner while running */
   busy: boolean
   /** relay.sendMode (auto / steer / follow_up) */
   sendMode?: string | null
@@ -57,49 +57,28 @@ export type PiComposerViewInput = {
 
 export const PI_OVERLIMIT_NOTE = t("Too long; maximum 100000 characters")
 
-/**
- * Device segment of the status row: a fixed English platform label instead of the
- * concrete device name (the name already appears in the sidebar / top bar).
- * Relay normalizes platform to macos / windows / linux; legacy values (darwin / win32)
- * are accepted too. Unknown or missing platform returns null and the caller falls
- * back to the device name, so no fake label is ever shown.
- */
-export function thisDeviceLabelOf(platform: string | null | undefined): string | null {
-  const key = (platform || "").trim().toLowerCase()
-  if (key === "macos" || key === "darwin") return "This Mac"
-  if (key === "windows" || key === "win32") return "This PC"
-  if (key === "linux") return "This Linux"
-  return null
-}
-
-/** Delivery selector value: "follow_up" when sendMode is follow_up (wait for turn end), else default "steer" (inject into current turn) (decision 10) */
-export function deliveryOf(sendMode: string | null | undefined): "steer" | "follow_up" {
-  return sendMode === "follow_up" ? "follow_up" : "steer"
+/** Deprecated: delivery is fixed to "steer" (insert into current turn); no selector exists in the UI. */
+export function deliveryOf(_sendMode: string | null | undefined): "steer" | "follow_up" {
+  return "steer"
 }
 
 /**
  * placeholder + status. Rules:
- * - reason (note / tone / live) comes from composerReasonOf; omit device when showDevice is false (reason already names it); branch follows device.
+ * - reason (note / tone / live) comes from composerReasonOf; omit branch when showDevice is false (reason already names the device); no device segment.
  * - When there is no other reason and input exceeds limit, show red text "Too long, max 100000 characters".
- * - Running: delivery selector + trailing Spinner.
- * - Context: provide percent (percentage points) only when window is trusted; status row shows warning ring only at >= 70% (decision 8).
+ * - Running: trailing Spinner (delivery selector now lives inside the composer).
+ * - Context: provide percent (percentage points) only when window is trusted; status row always shows the ring + percent (tone escalates at >= 70%).
  * - extra: pass extension statuses through verbatim; status row caps segment / char counts (K08); mobile status row hides itself when a reason is present.
  */
 export function composerViewOf(input: PiComposerViewInput): { placeholder: string; status: PiComposerStatus } {
   const s7 = input.blockReason === "revoked" || input.blockReason === "readonly" ? input.blockReason : null
   const reason = composerReasonOf(input.link, input.device, { state: input.state, s7, slowAck: input.slowAck }, input.blockedBy, input.loaded)
   const status: PiComposerStatus = {}
-  const deviceName = input.device?.name?.trim()
-  // The device segment shows the platform label (This Mac / This PC / This Linux);
-  // the concrete name is only the fallback for an unknown or missing platform.
-  const deviceLabel = thisDeviceLabelOf(input.device?.platform) ?? deviceName
-  if (reason.showDevice && deviceLabel) {
-    status.device = deviceLabel
-    if (input.branch) status.branch = input.branch
-  }
-  // Hide delivery selector and trailing Spinner while an approval card blocks input (D-08): input is read-only so delivery mode is irrelevant; running turn is shown by approval card and stop button (design b/approval-waiting)
+  // Device segment removed from the status row ("This Mac" / "This PC" / device name); keep the branch only.
+  if (reason.showDevice && input.branch) status.branch = input.branch
+  // Delivery is fixed to "steer" (insert into current turn), so the status row never renders a delivery selector.
+  // Hide trailing Spinner while an approval card blocks input (D-08): running turn is shown by approval card and stop button.
   if (input.busy && input.blockedBy !== "approval") {
-    status.delivery = deliveryOf(input.sendMode)
     status.running = true
   }
   if (reason.note) {

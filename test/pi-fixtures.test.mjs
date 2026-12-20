@@ -338,17 +338,15 @@ test("b/conversation: 2 groups in last turn, explore merged as 'Viewed 3 files, 
   assert.equal(turn[0].images[0].omitted, true, "user image loads via get_image")
 })
 
-test("b/conversation-streaming: S3 black stop circle, tray Tasks 2/4 · Terminal 1, 1 running subagent", async () => {
+test("b/conversation-streaming: S3 black stop circle, tray Tasks 2/4 (no terminal pill), 1 running subagent", async () => {
   const { relay, fx } = await load("conversation-streaming")
   assert.equal(relay.composer.state, "S3")
   assert.equal(relay.composer.stopVisible, true)
   assert.equal(composerBlockOf(relay.composer.state, null).button.variant, "stop")
   const tray = trayOf(relay, fx)
-  assert.deepEqual(tray.map((x) => x.kind), ["tasks", "terminal"])
+  assert.deepEqual(tray.map((x) => x.kind), ["tasks"])
   assert.equal(tray[0].label, "Tasks 2/4")
   assert.equal(tray[0].running, true)
-  assert.equal(tray[1].label, "Terminal 1")
-  assert.equal(tray[1].running, true)
   assert.deepEqual(workingCapsuleView(relay.agentState, fx.now), { kind: "working", count: 1, succeeded: 0, failed: 0, aborted: 0 })
   const live = relay.transcript.items.find((x) => x.key === relay.transcript.liveKey)
   assert.equal(live.live, true)
@@ -432,15 +430,14 @@ test("b/changes-pane: 3 files in first-edit order, viewport edited twice, patch 
   assert.deepEqual(trayOf(relay, fx), [])
 })
 
-test("b/terminal-pane: 3 commands within retention (30s succeeded / 60s failed), terminal pill counts 1 running", async () => {
+test("b/terminal-pane: 3 commands within retention (30s succeeded / 60s failed), no terminal tray pill", async () => {
   const { relay, fx } = await load("terminal-pane")
   assert.equal(visibleTerminalItems(relay.terminalItems, fx.now).length, 3)
   assert.deepEqual(relay.terminalItems.map((x) => x.state), ["succeeded", "failed", "running"])
   assert.equal(terminalRetentionMs({ state: "succeeded" }), 30 * S)
   assert.equal(terminalRetentionMs({ state: "failed" }), 60 * S)
   assert.ok(fx.now - relay.terminalItems[0].endedAt < 30 * S)
-  const pill = trayOf(relay, fx).find((x) => x.kind === "terminal")
-  assert.equal(pill.label, "Terminal 1")
+  assert.equal(trayOf(relay, fx).find((x) => x.kind === "terminal"), undefined)
 })
 
 test("b/file-pane: get_file matches extension readFileInRoot contract (G10): name, utf8, exact byte size, not truncated", async () => {

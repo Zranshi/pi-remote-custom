@@ -393,9 +393,6 @@ export function PlayDock({ ui, act, variant }: PlaySlotProps) {
                   ? { device: "MacBook Pro", branch: "main", delivery: c.delivery, running: true }
                   : { device: "MacBook Pro", branch: "main" }
             }
-            onDeliveryChange={(delivery) => set({ delivery })}
-            deliveryOpen={phone ? ui.sheet === C_SHEET_DELIVERY : undefined}
-            onDeliveryOpenChange={phone ? sheetToggle(C_SHEET_DELIVERY) : undefined}
             plusOpen={phone ? ui.sheet === C_SHEET_ATTACH : c.plus}
             onPlusOpenChange={phone ? sheetToggle(C_SHEET_ATTACH) : (plus) => set({ plus })}
             plusMenu={phone ? undefined : <PiAttachMenu variant="desktop" className="w-[280px]" onPick={pick} />}

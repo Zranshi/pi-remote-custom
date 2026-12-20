@@ -1,27 +1,27 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
-import { MENU_ROW_HL_HOVER, MenuItem, MenuSurface, TextSelector } from "@/components/kit"
+import { MENU_ROW_HL_HOVER, MenuItem, MenuSurface } from "@/components/kit"
 import { PiSpinner } from "@/components/pi/shared/PiSpinner"
 import { Check, GitBranch } from "@/components/kit/icons"
 import { PiContextRing, PiCopyField } from "@/components/pi/shared"
-import { usePiMenuSurface, usePiStatic, type PiOverlayControl } from "@/components/pi/shared/layers"
+import { usePiMenuSurface, usePiStatic } from "@/components/pi/shared/layers"
 import { cn } from "@/lib/utils"
 import { turnEndAnnouncement } from "@/pi/model/composerInput"
 import { DELIVERY_LABEL } from "./options"
-import { PiCMenu } from "./PiCMenu"
-import { C_ERROR, C_SECONDARY, menuRowH, ROW_FOCUS, rowText, TOUCH_44_DOWN, type CVariant } from "./styles"
-import { translate as __piT, tpl } from "../../../i18n/index.ts"
+import { PiComposerModelSelector } from "./PiComposerModelSelector"
+import { C_ERROR, C_SECONDARY, menuRowH, ROW_FOCUS, rowText, type CVariant } from "./styles"
+import { translate as __piT } from "../../../i18n/index.ts"
 
 /** Data for the status row below the composer (design §6.4 PiStatusRowData, cross-lane contract: optional fields only) */
 export interface PiStatusRowData {
-  /** Device segment: fixed English platform label ("This Mac" / "This PC" / "This Linux", produced by composerViewOf from the device platform; the concrete device name is only its fallback for an unknown platform) */
+  /** Deprecated/ignored: device platform label ("This Mac" etc.) is no longer displayed in the status row */
   device?: string
   /** Git branch (get_git_branch, shown when present; null = none) */
   branch?: string | null
-  /** Busy delivery mode selector (only shown while running, E04) */
+  /** Deprecated/ignored: delivery is fixed to steer; no selector is displayed */
   delivery?: "steer" | "follow_up" | null
   /** Small trailing Spinner (while running) */
   running?: boolean
-  /** Context usage: show warning ring at trailing edge only when >= 70% (E13, pending confirmation 8) */
+  /** Context usage: always shown at the trailing edge as ring + percent when trusted (tone turns warn >= 70%, error >= 90%) */
   context?: { percent: number; trusted: boolean } | null
   /** Explanatory note: "ThinkPad disconnected · run attach on desktop", "Not loaded", "Too long, max 100000 chars" */
   note?: string
@@ -39,7 +39,7 @@ export interface PiStatusRowData {
   turnError?: boolean
 }
 
-/** Context warning ring threshold (E13: contextUsage.ts rule, always visible at >= 70%) */
+/** Context ring tone escalation threshold (ring itself is always visible; PiContextRing switches to warn tone at this percent) */
 export const CONTEXT_WARN_PERCENT = 70
 
 /** K08 extension statuses cap: max 2 segments, 24 chars each (truncate with "..." beyond) */
@@ -59,20 +59,24 @@ export function statusExtraOf(extra: string[] | undefined): string[] {
 export interface PiComposerStatusRowProps extends Omit<ComponentProps<"div">, "children"> {
   variant: CVariant
   status: PiStatusRowData
+  /** Model + reasoning-level selector (moved below the composer into the status row) */
+  model?: { name: string; thinking: string; provider?: string; modelId?: string } | null
+  modelOpen?: boolean
+  onModelOpenChange?: (open: boolean) => void
+  modelMenu?: ReactNode
+  /** Phone: model menu opens as a bottom sheet (keyboard closed) */
+  menusAsSheet?: boolean
+  modelDisabled?: boolean
+  hideModel?: boolean
   /** Trailing extra content */
   trailing?: ReactNode
   /** P4: true = static mode; defaults to PiStaticContext */
   static?: boolean
-  /** P4: change delivery mode (delivery selector menu) */
-  onDeliveryChange?: (value: "steer" | "follow_up") => void
-  /** P4: controlled open state for delivery menu (phone opens sheet in container: callback only) */
-  deliveryOpen?: boolean
-  onDeliveryOpenChange?: (open: boolean) => void
 }
 
 /**
- * Status row below composer (design §1.6, §5): left delivery selector → device · branch → note; right warning ring / Spinner.
- * Desktop height 28, phone height 32. Delivery selector = PiDeliveryMenu trigger (text + ∨, no box).
+ * Status row below composer (design §1.6, §5): left model selector · branch → note; right warning ring / Spinner.
+ * Desktop height 28, phone height 32. Delivery mode selector removed: messages always insert into current turn.
  * Renders PiCopyField (shared) on a new line below when copy is set.
  * Mirrors ch4/ComposerStatusRow layout (icon + gray text, 12px gaps) with Pi own copy and segments.
  * Live regions (§4.7): note sets role="status" per status.live; turn-end announcer is PiTurnAnnouncer (always mounted in dock).
@@ -80,28 +84,33 @@ export interface PiComposerStatusRowProps extends Omit<ComponentProps<"div">, "c
 export function PiComposerStatusRow({
   variant,
   status,
+  model,
+  modelOpen,
+  onModelOpenChange,
+  modelMenu,
+  menusAsSheet,
+  modelDisabled,
+  hideModel,
   trailing,
   static: staticProp,
-  onDeliveryChange,
-  deliveryOpen,
-  onDeliveryOpenChange,
   className,
   ...rest
 }: PiComposerStatusRowProps) {
   const isStatic = usePiStatic(staticProp)
   const phone = variant === "phone"
   const text = phone ? "text-[13px]" : "text-(length:--cw-text-sm)"
-  const { delivery, running, note, tone = "default", context, copy, live = true } = status
+  const { running, note, tone = "default", context, copy, live = true } = status
   // §1.6 D-02: phone with note shows only note (no device / branch); desktop shows "note · device · branch"
-  const device = phone && note ? undefined : status.device
   const branch = phone && note ? undefined : status.branch
   // K08: extension statuses max 2 segments, 24 chars each; hidden on phone when note is present
   const extra = phone && note ? [] : statusExtraOf(status.extra)
+  // Context usage is always visible (ring + percent) whenever the window is trusted; tone escalates at 70% / 90% inside PiContextRing.
   const ring =
-    context != null && context.trusted && context.percent >= CONTEXT_WARN_PERCENT ? (
+    context != null && context.trusted && typeof context.percent === "number" ? (
       <PiContextRing percent={context.percent} trusted showLabel size={phone ? 16 : 14} className={C_SECONDARY} />
     ) : null
-  const hasVisibleContent = Boolean(delivery || note || device || branch || extra.length > 0 || trailing || ring || running || copy != null)
+  const showModel = model != null && !hideModel
+  const hasVisibleContent = Boolean(showModel || note || branch || extra.length > 0 || trailing || ring || running || copy != null)
   if (phone && !isStatic && !hasVisibleContent) return null
   const row = (
     <div
@@ -120,15 +129,20 @@ export function PiComposerStatusRow({
       )}
       {...(copy == null ? rest : {})}
     >
-      {delivery && (
-        <PiDeliveryMenu
-          variant={variant}
-          value={delivery}
-          static={isStatic}
-          open={isStatic ? undefined : deliveryOpen}
-          onOpenChange={onDeliveryOpenChange}
-          onValueChange={onDeliveryChange}
-        />
+      {showModel && (
+        <span data-slot="pi-composer-status-model" className="inline-flex min-w-0 shrink items-center">
+          <PiComposerModelSelector
+            variant={variant}
+            model={model}
+            open={modelOpen}
+            onOpenChange={onModelOpenChange}
+            menu={modelMenu}
+            menusAsSheet={menusAsSheet}
+            disabled={modelDisabled}
+            static={isStatic}
+            hideModel={hideModel}
+          />
+        </span>
       )}
       {note && (
         <span
@@ -142,17 +156,13 @@ export function PiComposerStatusRow({
           <span className="min-w-0 truncate">{note}</span>
         </span>
       )}
-      {(device || branch) && (
+      {branch && (
         <span className={cn("inline-flex min-w-0 shrink items-center gap-1 overflow-hidden whitespace-nowrap", C_SECONDARY)}>
           {note && <span aria-hidden>·</span>}
-          {device && <span className="min-w-0 truncate">{device}</span>}
-          {device && branch && <span aria-hidden>·</span>}
-          {branch && (
-            <span className="inline-flex shrink-0 items-center gap-1">
-              <GitBranch aria-hidden strokeWidth={1.5} className="size-3" />
-              {branch}
-            </span>
-          )}
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <GitBranch aria-hidden strokeWidth={1.5} className="size-3 shrink-0" />
+            <span className="min-w-0 truncate">{branch}</span>
+          </span>
         </span>
       )}
       {extra.length > 0 && (
@@ -197,45 +207,6 @@ export function PiTurnAnnouncer({ running, error = false }: { running: boolean; 
     <span role="status" aria-live="polite" data-slot="pi-composer-turn-live" className="sr-only">
       {text}
     </span>
-  )
-}
-
-export interface PiDeliveryMenuProps extends Omit<ComponentProps<"button">, "value">, PiOverlayControl {
-  variant: CVariant
-  value: "steer" | "follow_up"
-  /** P4: select an item (interrupt current turn / wait for turn to finish) */
-  onValueChange?: (value: "steer" | "follow_up") => void
-}
-
-/**
- * Delivery mode selector (E04): shown at left of status row while running ("Insert into turn ∨ / Wait for turn ∨").
- * Opened 2-item menu has no screenshot (states); placement borrows Cursor environment selector below box (§8).
- * Static: renders selector only (open = drawn open). Interactive: anchored menu on desktop (PiCMenu + PiDeliveryOptions);
- * phone opens sheet in container (clicking only calls onOpenChange(true) with bare PiDeliveryOptions inside).
- */
-export function PiDeliveryMenu({ variant, value, open, onOpenChange, static: staticProp, onValueChange, className, onClick, ...rest }: PiDeliveryMenuProps) {
-  const isStatic = usePiStatic(staticProp)
-  const phone = variant === "phone"
-  const selector = (
-    <TextSelector
-      data-cw-id="pi-delivery"
-      tone="secondary"
-      size={phone ? "md" : "sm"}
-      label={DELIVERY_LABEL[value]}
-      aria-label={tpl`Delivery mode: ${DELIVERY_LABEL[value]}, toggle`}
-      aria-haspopup={!isStatic && phone ? "dialog" : "menu"}
-      open={isStatic ? open : phone ? open : undefined}
-      // Phone: extend hit area downward only (P6.3, design §4.4 M-11: top edge stays >= 8px below composer pill)
-      className={cn("shrink-0", C_SECONDARY, phone && TOUCH_44_DOWN, className)}
-      onClick={!isStatic && phone ? () => onOpenChange?.(!open) : onClick}
-      {...rest}
-    />
-  )
-  if (isStatic || phone) return selector
-  return (
-    <PiCMenu trigger={selector} open={open} onOpenChange={onOpenChange} side="top" align="start" sideOffset={6}>
-      <PiDeliveryOptions variant={variant} value={value} onValueChange={onValueChange} />
-    </PiCMenu>
   )
 }
 

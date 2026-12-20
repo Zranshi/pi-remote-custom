@@ -14,7 +14,7 @@ import { attentionItemsOf } from "../ui/src/relay/attention.ts"
 import { composerBlockOf } from "../ui/src/pi/model/composerButton.ts"
 import { queueSectionsOf, trayItemsOf } from "../ui/src/pi/model/tray.ts"
 import { changesOfSession } from "../ui/src/pi/model/changes.ts"
-import { composerViewOf, deliveryOf, PI_OVERLIMIT_NOTE, thisDeviceLabelOf } from "../ui/src/pi/model/composerView.ts"
+import { composerViewOf, deliveryOf, PI_OVERLIMIT_NOTE } from "../ui/src/pi/model/composerView.ts"
 import { contextWindowLabel, modelExplainerOf, modelPillName, modelRowsOf, thinkingLevelZh, thinkingSegmentsOf, modelContextWindowOf } from "../ui/src/pi/model/models.ts"
 import { PI_SLASH_DESC_OVERRIDE, slashBrowseGroupsOf, slashBuiltinRows, slashResourceOf, slashResourceRow } from "../ui/src/pi/model/slashMenu.ts"
 import { SLASH_BUILTINS_COPY } from "../ui/src/pi/model/slashBuiltins.ts"
@@ -108,10 +108,10 @@ const OK = { kind: "ok" }
 const view = (patch) => composerViewOf({ state: "S0", blockedBy: null, link: OK, device: { name: "MacBook Pro", online: true }, loaded: true, busy: false, ...patch })
 
 describe("composerViewOf: four short placeholders + status row reasons (D14)", () => {
-  test("default: Continue asking… · device · branch", () => {
+  test("default: Continue asking… · branch only (no device segment)", () => {
     const v = view({ branch: "main" })
     assert.equal(v.placeholder, "Continue asking…")
-    assert.deepEqual(v.status, { device: "MacBook Pro", branch: "main" })
+    assert.deepEqual(v.status, { branch: "main" })
   })
   test("disconnected: Queue when ready + Server disconnected · messages will be queued", () => {
     const v = view({ link: { kind: "reconnecting" }, branch: "main" })
@@ -119,7 +119,7 @@ describe("composerViewOf: four short placeholders + status row reasons (D14)", (
     assert.equal(v.status.note, "Server disconnected · messages will be queued")
     assert.equal(v.status.tone, "warn")
     assert.equal(v.status.live, false)
-    assert.equal(v.status.device, "MacBook Pro")
+    assert.equal(v.status.device, undefined)
   })
   test("device offline: <device> disconnected · will send when online (omits duplicate device/branch)", () => {
     const v = view({ device: { name: "ThinkPad", online: false }, branch: "main" })
@@ -143,11 +143,12 @@ describe("composerViewOf: four short placeholders + status row reasons (D14)", (
     assert.equal(v.status.branch, "main", "keeps device · branch")
     assert.equal(view({ state: "S7", blockReason: "revoked" }).status.note, "This device has been revoked · Re-pair it in Settings")
   })
-  test("shows delivery picker while running (auto / steer -> steer, follow_up -> follow_up)", () => {
-    assert.equal(view({ busy: true, sendMode: "auto" }).status.delivery, "steer")
-    assert.equal(view({ busy: true, sendMode: "follow_up" }).status.delivery, "follow_up")
+  test("delivery picker removed: always insert into current turn, no status.delivery", () => {
+    assert.equal(view({ busy: true, sendMode: "auto" }).status.delivery, undefined)
+    assert.equal(view({ busy: true, sendMode: "follow_up" }).status.delivery, undefined)
     assert.equal(view({}).status.delivery, undefined)
     assert.equal(deliveryOf("steer"), "steer")
+    assert.equal(deliveryOf("follow_up"), "steer")
   })
   test("context percent shown only when trusted; overLimit in red; extra passed through; slowAck shows Sending…", () => {
     assert.deepEqual(view({ context: contextReadout({ tokens: 150000, contextWindow: 200000 }) }).status.context, { percent: 75, trusted: true })
@@ -230,7 +231,7 @@ describe("slashMenu: Common / Built-in / Local resources", () => {
 /* ---------------- Tray / queue panel (fixture) ---------------- */
 
 describe("tray and queue panel: lane c fixture", () => {
-  test("queue-panel: Tasks 2/4 -> Queued 2 -> Terminal 1; two panel sections", async () => {
+  test("queue-panel: Tasks 2/4 -> Queued 2; two panel sections (no terminal pill)", async () => {
     const { relay } = await load("queue-panel")
     const tray = trayItemsOf({
       taskList: relay.taskList,
@@ -242,7 +243,7 @@ describe("tray and queue panel: lane c fixture", () => {
       linkOk: true,
       deviceOnline: true,
     })
-    assert.deepEqual(tray.map((t) => t.label), ["Tasks 2/4", "Queued 2", "Terminal 1"])
+    assert.deepEqual(tray.map((t) => t.label), ["Tasks 2/4", "Queued 2"])
     const sections = queueSectionsOf(relay.remoteQueue.items, relay.queue, relay.outbox, true, true)
     assert.deepEqual(sections.map((s) => s.title), ["Sent from web", "Queued in terminal · Read-only"])
   })
@@ -276,27 +277,12 @@ describe("tray and queue panel: lane c fixture", () => {
   })
 })
 
-describe("composerViewOf: status row device segment shows platform label (This Mac / This PC / This Linux)", () => {
-  test("thisDeviceLabelOf handles normalized and legacy platform names; unknown/missing returns null", () => {
-    assert.equal(thisDeviceLabelOf("macos"), "This Mac")
-    assert.equal(thisDeviceLabelOf("darwin"), "This Mac")
-    assert.equal(thisDeviceLabelOf("windows"), "This PC")
-    assert.equal(thisDeviceLabelOf("win32"), "This PC")
-    assert.equal(thisDeviceLabelOf("linux"), "This Linux")
-    assert.equal(thisDeviceLabelOf(" Darwin "), "This Mac")
-    assert.equal(thisDeviceLabelOf("freebsd"), null)
-    assert.equal(thisDeviceLabelOf(""), null)
-    assert.equal(thisDeviceLabelOf(null), null)
-    assert.equal(thisDeviceLabelOf(undefined), null)
-  })
-  test("known platform renders fixed English label instead of device name", () => {
-    assert.deepEqual(view({ device: { name: "UI Test Mac B", online: true, platform: "darwin" }, branch: "main" }).status, { device: "This Mac", branch: "main" })
-    assert.equal(view({ device: { name: "Desktop PC", online: true, platform: "windows" } }).status.device, "This PC")
-    assert.equal(view({ device: { name: "dev-box", online: true, platform: "linux" } }).status.device, "This Linux")
-  })
-  test("unknown or missing platform falls back to concrete device name", () => {
-    assert.equal(view({ device: { name: "MacBook Pro", online: true, platform: "freebsd" } }).status.device, "MacBook Pro")
-    assert.equal(view({ branch: "main" }).status.device, "MacBook Pro")
+describe("composerViewOf: status row no longer shows a device label (This Mac / This PC / device name)", () => {
+  test("known platforms and fallbacks produce no device field; branch stays", () => {
+    assert.deepEqual(view({ device: { name: "UI Test Mac B", online: true, platform: "darwin" }, branch: "main" }).status, { branch: "main" })
+    assert.deepEqual(view({ device: { name: "Desktop PC", online: true, platform: "windows" }, branch: "main" }).status, { branch: "main" })
+    assert.deepEqual(view({ device: { name: "dev-box", online: true, platform: "linux" } }).status, {})
+    assert.deepEqual(view({ device: { name: "MacBook Pro", online: true }, branch: "main" }).status, { branch: "main" })
   })
 })
 
@@ -378,7 +364,7 @@ describe("settings / display options: pref read/write rules", () => {
       theme: "system",
       fontSize: "standard",
       density: "balanced",
-      busyDelivery: "follow_up",
+      busyDelivery: "steer",
       sendNow: "after_tool",
       dialogRemote: true,
       // No stored value in either store -> the ask_user default is ON
@@ -402,10 +388,7 @@ describe("settings / display options: pref read/write rules", () => {
       { kind: "legacy", patch: { completionSound: true } },
     ])
     assert.deepEqual(settingsWritesOf({ sendNow: "after_tool" }), [{ kind: "legacy", patch: { queueSend: "steer" } }])
-    assert.deepEqual(settingsWritesOf({ busyDelivery: "follow_up" }), [
-      { kind: "pref", key: "delivery", value: "follow_up" },
-      { kind: "sendMode", value: "follow_up" },
-    ])
+    assert.deepEqual(settingsWritesOf({ busyDelivery: "follow_up" }), [])
     // The deviceFilter pref was removed: a patch carrying the dead key writes nothing.
     assert.deepEqual(settingsWritesOf({ deviceFilter: "all" }), [])
     assert.deepEqual(settingsWritesOf({ fontSize: "large" }), [])

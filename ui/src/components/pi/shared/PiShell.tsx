@@ -164,8 +164,8 @@ export function PiDesktopShell({
                 {children}
               </div>
               {dock != null && (
-                <div data-pi-dock="" className="relative shrink-0 px-(--cw-pi-chat-gutter) pb-4">
-                  <div className="mx-auto w-full max-w-(--cw-pi-chat-w)">{dock}</div>
+                <div data-pi-dock="" className="pi-dock-wrap relative shrink-0 px-(--cw-pi-chat-gutter) pb-4">
+                  <div className="relative mx-auto w-full max-w-(--cw-pi-chat-w)">{dock}</div>
                 </div>
               )}
               {notice != null && (
@@ -231,8 +231,8 @@ export function PiDesktopShell({
             {children}
           </div>
           {dock != null && (
-            <div data-pi-dock="" className="relative shrink-0 px-(--cw-pi-chat-gutter) pb-4">
-              <div className="mx-auto w-full max-w-(--cw-pi-chat-w)">{dock}</div>
+            <div data-pi-dock="" className="pi-dock-wrap relative shrink-0 px-(--cw-pi-chat-gutter) pb-4">
+              <div className="relative mx-auto w-full max-w-(--cw-pi-chat-w)">{dock}</div>
             </div>
           )}
           {notice != null && (
@@ -451,7 +451,7 @@ export function PiPhonePage({
         <div
           data-pi-dock=""
           data-pi-dock-max={dockLayout?.dockMax}
-          className="relative shrink-0"
+          className="pi-dock-wrap relative shrink-0"
           style={bottomPad ? { ...dockVars, ...bottomPad } : dockVars}
         >
           <PiDockLayoutContext.Provider value={dockLayout}>{dock}</PiDockLayoutContext.Provider>

@@ -27,7 +27,7 @@ export type PiTrayInput = {
   outbox?: readonly PiOutboxItemView[] | null
   /** armed schedules (count or entries with optional state) */
   scheduled?: number | readonly { state?: string }[] | null
-  /** `relay.terminalItems` (reads `state` only). */
+  /** Legacy terminal list input (retained for compatibility; running commands no longer render a tray pill). */
   terminals?: readonly { state: string }[] | null
   /** Summary from `changesOfSession`; kept for signature compatibility (no longer rendered as a tray pill). */
   changes?: { added: number; removed: number; files: readonly unknown[] } | null
@@ -100,15 +100,6 @@ export function trayItemsOf(input: PiTrayInput): PiTrayItem[] {
       kind: "queue",
       label,
       title,
-    })
-  }
-  const runningTerminals = (input.terminals ?? []).filter((x) => x.state === "running").length
-  if (runningTerminals > 0) {
-    items.push({
-      kind: "terminal",
-      label: `Terminal ${runningTerminals}`,
-      running: true,
-      title: "Running command — click to open terminal",
     })
   }
   return items

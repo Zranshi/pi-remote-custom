@@ -3422,5 +3422,7 @@ export const JA: Record<string, string> = {
   "Tabletop controls": "テーブルトップ操作",
   "Terminal quick keys": "ターミナルクイックキー",
   "Quick commands": "クイックコマンド",
-  "Approval required": "承認が必要です"
+  "Approval required": "承認が必要です",
+  "Continue typing…": "入力を続ける…",
+  "Expand composer": "入力欄を展開"
 }
