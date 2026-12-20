@@ -182,13 +182,14 @@
 
 /* Top bar on Chat / Pushed / Inbox / Search: seamless pure OLED / light canvas with soft bottom fade, zero blur slab */
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-topbar[data-pi-topbar]:not([data-variant="home"]) {
+  --pm-topbar-safe-top: max(0px, calc(var(--pm-inset-top, 0px) - 8px));
   position: relative;
   z-index: 4;
   box-sizing: border-box;
   height: auto;
-  min-height: calc(60px + var(--pm-inset-top, 0px));
-  padding-top: var(--pm-inset-top, 0px);
-  padding-bottom: 6px;
+  min-height: calc(46px + var(--pm-topbar-safe-top));
+  padding-top: var(--pm-topbar-safe-top);
+  padding-bottom: 2px;
   padding-left: 16px;
   padding-right: 16px;
   background: var(--ios-canvas);
@@ -196,20 +197,20 @@
   backdrop-filter: none;
   box-shadow: none;
   border-bottom: 0;
-  gap: 12px;
+  gap: 8px;
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-topbar[data-pi-topbar]:not([data-variant="home"])::after {
   content: "";
   position: absolute;
   inset: 100% 0 auto 0;
-  height: 18px;
+  height: 10px;
   background: linear-gradient(to bottom, var(--ios-canvas) 0%, transparent 100%);
   pointer-events: none;
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-topbar:not([data-variant="home"]) > .pm-icon-btn,
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-search-bar .pm-icon-btn {
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   border-radius: 999px;
   corner-shape: round;
   border: 1px solid var(--ios-stroke);
@@ -225,7 +226,7 @@
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-topbar-title {
   color: var(--ios-ink);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 550;
   letter-spacing: -0.01em;
 }
@@ -235,16 +236,16 @@
   display: inline-flex;
   align-items: center;
   gap: 0;
-  height: 48px;
-  padding: 0 4px;
+  height: 40px;
+  padding: 0 2px;
   border: 1px solid var(--ios-stroke);
   border-radius: 999px;
   corner-shape: round;
   background: var(--ios-surface);
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-topbar[data-variant="chat"] .pm-topbar-actions .pm-icon-btn {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border: 0;
   border-radius: 999px;
   corner-shape: round;
@@ -253,7 +254,7 @@
   color: var(--ios-ink);
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-topbar[data-variant="chat"] .pm-topbar-actions .pm-icon-btn::after {
-  inset: -4px -1px;
+  inset: -4px -2px;
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] .pi-mobile .pm-topbar[data-variant="chat"] .pm-topbar-actions .pm-icon-btn:active {
   background: var(--ios-surface-active);
