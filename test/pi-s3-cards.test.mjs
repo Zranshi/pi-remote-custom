@@ -1013,7 +1013,8 @@ describe("stream English status and compact terminal card regressions", () => {
     assert.match(lines, /\{running \? "Running" : "Ran"\}/)
     assert.match(lines, /const effective = userOpen \?\? false/)
     assert.doesNotMatch(transcript, /thinking×/)
-    assert.match(transcript, /foldedProcessItems\(turn, running\)/)
+    assert.match(transcript, /turnProcessSegments\(turn, true\)/)
+    assert.match(transcript, /turnProcessSegments\(turn, false\)/)
     // thinking default collapsed even while live; static gallery still follows caller
     assert.match(lines, /const effective = userOpen \?\? \(isStatic \? !!open : false\)/)
   })

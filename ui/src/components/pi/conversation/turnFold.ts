@@ -1,9 +1,8 @@
 /**
- * Compact turn folding model (pi-tidy / Codex-desktop style): a turn's process — tool calls and
- * intermediate assistant text — folds into one summary line. Thinking blocks are not rendered
- * inside the tool fold (they stay out of the expanded process rail). While the turn is running,
- * intermediate text stays visible; once settled, only the final report remains visible.
- * Pure functions loaded directly by node --test.
+ * Compact turn folding model (Codex double-layer style): a turn's process is split into
+ * contiguous tool-call groups and inline intermediate assistant text; the completed turn
+ * folds behind one duration-only outer row while each tool group keeps its own inner fold.
+ * Thinking blocks are never rendered inside process content. Pure functions loaded by node --test.
  */
 import type { PiAssistantItem, PiBlock, PiToolBlock } from "../shared/types.ts"
 import { lastAssistantOf, type Turn } from "./turns.ts"
@@ -140,6 +139,122 @@ export function foldedProcessItems(turn: Turn, running: boolean): PiAssistantIte
     if (blocks.length) out.push(blocks.length === item.blocks.length ? item : { ...item, blocks })
   }
   return out
+}
+
+export type TurnToolGroupInfo = {
+  calls: number
+  counts: TurnToolCount[]
+  failed: number
+  running: number
+}
+
+export type TurnToolGroupSegment = {
+  kind: "tools"
+  key: string
+  tools: PiToolBlock[]
+  /** Synthetic assistant items containing only this group's tool blocks, ready for AssistantView. */
+  items: PiAssistantItem[]
+  info: TurnToolGroupInfo
+}
+
+export type TurnTextSegment = {
+  kind: "text"
+  key: string
+  blockIndex: number
+  item: PiAssistantItem
+}
+
+export type TurnProcessSegment = TurnToolGroupSegment | TurnTextSegment
+
+const SETTLED_TOOL_STATES = new Set<string>(["output-available", "output-error", "denied", "cancelled"])
+
+/** Count one contiguous tool-call group. */
+export function toolGroupInfoOf(tools: readonly PiToolBlock[]): TurnToolGroupInfo {
+  let failed = 0
+  let running = 0
+  const counts = new Map<string, number>()
+  for (const block of tools) {
+    const name = foldToolName(block.name)
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+    if (block.state === "output-error") failed++
+    if (!SETTLED_TOOL_STATES.has(block.state)) running++
+  }
+  return {
+    calls: tools.length,
+    counts: [...counts].map(([name, count]) => ({ name, count })),
+    failed,
+    running,
+  }
+}
+
+/**
+ * Codex-style process segments: contiguous tool calls form one inner fold group; visible
+ * intermediate assistant text separates groups and stays inline. Thinking blocks are omitted.
+ * While running, all assistant text (including the live tail) is process text; once settled,
+ * the last assistant message's text is the final report and is excluded (rendered outside the outer fold).
+ */
+export function turnProcessSegments(turn: Turn, running: boolean): TurnProcessSegment[] {
+  const last = lastAssistantOf(turn)
+  const segments: TurnProcessSegment[] = []
+  let groupTools: PiToolBlock[] = []
+  let groupItems: PiAssistantItem[] = []
+
+  const flushGroup = () => {
+    if (!groupTools.length) return
+    const first = groupItems[0]
+    const key = `tools:${groupTools[0]?.id || first.key}`
+    segments.push({
+      kind: "tools",
+      key,
+      tools: groupTools,
+      items: groupItems,
+      info: toolGroupInfoOf(groupTools),
+    })
+    groupTools = []
+    groupItems = []
+  }
+
+  for (const item of turn.rest) {
+    if (item.kind !== "assistant") continue
+    const isFinal = item === last
+    let i = 0
+    while (i < item.blocks.length) {
+      const block = item.blocks[i]
+      if (block.kind === "thinking") {
+        i++
+        continue
+      }
+      if (block.kind === "tool") {
+        const start = i
+        while (i < item.blocks.length && item.blocks[i].kind === "tool") i++
+        const toolBlocks = item.blocks.slice(start, i) as PiToolBlock[]
+        groupTools.push(...toolBlocks)
+        groupItems.push({ ...item, key: `${item.key}:tools:${start}`, blocks: toolBlocks })
+        continue
+      }
+      if (block.kind === "text") {
+        if (!block.text.trim()) {
+          i++
+          continue
+        }
+        if (!running && isFinal) {
+          i++
+          continue
+        }
+        flushGroup()
+        const key = `${item.key}:text:${i}`
+        segments.push({
+          kind: "text",
+          key,
+          blockIndex: i,
+          item: { ...item, key, blocks: [block] },
+        })
+        i++
+      }
+    }
+  }
+  flushGroup()
+  return segments
 }
 
 export function failedToolCount(blocks: readonly PiBlock[]): number {

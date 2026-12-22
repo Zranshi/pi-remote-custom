@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { finalReportItemOf, foldToolName, foldedProcessItems, persistentItemsAfterFinalReport, persistentItemsBeforeFinalReport, persistentItemsOf, turnFoldOf, visibleTextItems } from "../ui/src/components/pi/conversation/turnFold.ts";
+import fs from "node:fs";
+import { finalReportItemOf, foldToolName, foldedProcessItems, persistentItemsAfterFinalReport, persistentItemsBeforeFinalReport, persistentItemsOf, toolGroupInfoOf, turnFoldOf, turnProcessSegments, visibleTextItems } from "../ui/src/components/pi/conversation/turnFold.ts";
 import { splitTurns } from "../ui/src/components/pi/conversation/turns.ts";
 
 const user = (key, text = "hi") => ({ kind: "user", key, text, images: [] });
@@ -102,4 +103,86 @@ test("persistent items stay in chronological order around the final report", () 
   ])[0];
   assert.deepEqual(persistentItemsBeforeFinalReport(turn).map((item) => item.key), ["mid"]);
   assert.deepEqual(persistentItemsAfterFinalReport(turn).map((item) => item.key), ["s1"]);
+});
+
+test("turnProcessSegments splits contiguous tool groups around inline text and skips thinking", () => {
+  const turn = splitTurns([
+    user("u1"),
+    assistant("a1", [
+      thinking("plan"),
+      tool("t1", "read"),
+      tool("t2", "bash"),
+      text("intermediate one"),
+      tool("t3", "edit"),
+      thinking("more"),
+      tool("t4", "bash"),
+      text("live tail"),
+    ], { live: true }),
+  ])[0];
+
+  const segs = turnProcessSegments(turn, true);
+  assert.deepEqual(segs.map((s) => s.kind), ["tools", "text", "tools", "text"]);
+  assert.deepEqual(segs[0].tools.map((b) => b.id), ["t1", "t2"]);
+  assert.equal(segs[0].info.calls, 2);
+  assert.deepEqual(segs[0].info.counts, [{ name: "read", count: 1 }, { name: "bash", count: 1 }]);
+  assert.equal(segs[0].info.running, 0);
+  assert.equal(segs[1].item.blocks[0].text, "intermediate one");
+  assert.deepEqual(segs[2].tools.map((b) => b.id), ["t3", "t4"]);
+  assert.deepEqual(segs[2].info.counts, [{ name: "edit", count: 1 }, { name: "bash", count: 1 }]);
+  assert.equal(segs[3].item.blocks[0].text, "live tail");
+});
+
+test("settled segments keep intermediate text but hide the final report text", () => {
+  const turn = splitTurns([
+    user("u1"),
+    assistant("a1", [thinking("plan"), tool("t1", "bash")]),
+    assistant("a2", [text("done")], { stopReason: "stop" }),
+  ])[0];
+
+  const segs = turnProcessSegments(turn, false);
+  assert.deepEqual(segs.map((s) => s.kind), ["tools"]);
+  assert.deepEqual(segs[0].tools.map((b) => b.id), ["t1"]);
+  assert.equal(finalReportItemOf(turn).blocks[0].text, "done");
+});
+
+test("adjacent tool blocks across assistant items merge into one group when no text separates them", () => {
+  const turn = splitTurns([
+    user("u1"),
+    assistant("a1", [tool("t1", "read")], { stopReason: "toolUse" }),
+    assistant("a2", [thinking("next"), tool("t2", "read"), tool("t3", "edit")], { stopReason: "toolUse" }),
+    assistant("a3", [text("final")], { stopReason: "stop" }),
+  ])[0];
+
+  const segs = turnProcessSegments(turn, false);
+  assert.equal(segs.length, 1);
+  assert.equal(segs[0].kind, "tools");
+  assert.deepEqual(segs[0].tools.map((b) => b.id), ["t1", "t2", "t3"]);
+  assert.equal(segs[0].items.length, 2);
+  assert.deepEqual(segs[0].items[0].blocks.map((b) => b.kind), ["tool"]);
+});
+
+test("toolGroupInfoOf reports failed and still-running tool calls", () => {
+  const info = toolGroupInfoOf([
+    tool("t1", "bash", "output-available"),
+    tool("t2", "bash", "output-error"),
+    tool("t3", "read", "input-streaming"),
+  ]);
+  assert.equal(info.calls, 3);
+  assert.equal(info.failed, 1);
+  assert.equal(info.running, 1);
+  assert.deepEqual(info.counts, [{ name: "bash", count: 2 }, { name: "read", count: 1 }]);
+});
+
+test("PiTranscript wires double-layer folds: running inline, settled outer duration-only fold", () => {
+  const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  const transcript = read("ui/src/components/pi/conversation/PiTranscript.tsx");
+  const lines = read("ui/src/components/pi/conversation/PiStreamLines.tsx");
+  assert.match(transcript, /turnProcessSegments\(turn, true\)/);
+  assert.match(transcript, /turnProcessSegments\(turn, false\)/);
+  assert.match(transcript, /part="tool-group-fold"/);
+  assert.match(transcript, /label=\{active \? "running" : "took"\}/);
+  assert.match(transcript, /<PiTurnFold label=\{label\} running=\{false\} open=\{expanded\} onOpenChange=\{setExpanded\}>/);
+  assert.doesNotMatch(transcript, /<PiTurnFold label=\{label\} detail=/);
+  assert.match(lines, /data-pi-part=\{part\}/);
+  assert.match(lines, /className="mt-\(--cw-space-1\) ml-1 border-l border-\(--cw-divider\) pl-3"/);
 });

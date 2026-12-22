@@ -1,5 +1,6 @@
 import {
   createContext,
+  Fragment,
   memo,
   useCallback,
   useContext,
@@ -51,11 +52,12 @@ import {
 import { itemEndOf, lastAssistantOf, retryTurnOf, runningTurnOf, splitTurns, turnDurationOf, turnViewsOf, type Turn } from "./turns"
 import {
   finalReportItemOf,
-  foldedProcessItems,
   persistentItemsAfterFinalReport,
   persistentItemsBeforeFinalReport,
   turnFoldOf,
-  visibleTextItems,
+  turnProcessSegments,
+  type TurnProcessSegment,
+  type TurnToolGroupSegment,
 } from "./turnFold"
 import type { PiAssistantItem, PiBlock, PiDensity, PiImagePart, PiItem, PiSubagent, PiToolBlock } from "@/components/pi/shared/types"
 import { tpl } from "../../../i18n/index.ts"
@@ -421,7 +423,6 @@ function TranscriptContent({ src, items, hidden, nextPage, onShowEarlier, onOpen
   const fold = useMemo(() => new Set(folded), [folded])
   const runningTurn = runningTurnOf(turns, running != null)
   const retryTurn = retryTurnOf(turns, running != null)
-  const activeHasFold = runningTurn >= 0 && turns[runningTurn] != null && turnFoldOf(turns[runningTurn]).hasProcess
   const renderItem = (item: PiItem, opts: { replyMeta?: string | null; subagentSlot?: ReactNode; thinkingSince?: ReadonlyMap<string, number>; showRetry?: boolean } = {}) => (
     <ItemView
       key={item.key}
@@ -476,11 +477,6 @@ function TranscriptContent({ src, items, hidden, nextPage, onShowEarlier, onOpen
         const hasTurnText = turn.rest.some(
           (it) => it.kind === "assistant" && it.blocks.some((b) => b.kind === "text" && b.text.trim().length > 0),
         )
-        const startAt =
-          turn.user?.timestamp ??
-          turn.rest.find((it): it is PiAssistantItem => it.kind === "assistant")?.startedAt ??
-          lastAssistant?.timestamp ??
-          null
         let subagentsPlaced = !isRunningTurn || !subagents || subagents.length === 0
         return (
           // 24px gap between turns (collapses with user card top 16px), visibly wider than intra-turn 6/8px spacing.
@@ -492,15 +488,12 @@ function TranscriptContent({ src, items, hidden, nextPage, onShowEarlier, onOpen
               {foldInfo.hasProcess ? (
                 <FoldedTurnContent
                   turn={turn}
-                  foldInfo={foldInfo}
                   running={isRunningTurn}
                   duration={duration}
-                  startAt={startAt}
                   now={now}
                   subagents={subagents}
                   finalReport={finalReportItemOf(turn)}
                   finalReplyMeta={!isRunningTurn && lastAssistant ? replyMeta(lastAssistant, now) : null}
-                  thinkingSince={isRunningTurn ? thinkingSince : undefined}
                   showRetry={ti === retryTurn}
                   renderItem={renderItem}
                 />
@@ -541,7 +534,7 @@ function TranscriptContent({ src, items, hidden, nextPage, onShowEarlier, onOpen
           </div>
         )
       })}
-      {running && running.line !== false && !(activeHasFold && runningTone !== "retry") && (
+      {running && running.line !== false && (
         <PiRunningLine
           label={runningLabel}
           tone={runningTone}
@@ -588,31 +581,82 @@ type FoldRenderOptions = {
   showRetry?: boolean
 }
 
-/** One folded turn (pi-tidy style): summary row stays visible, click opens the full process. */
+function toolGroupDetail(segment: TurnToolGroupSegment): string {
+  const parts: string[] = []
+  if (segment.info.calls > 0) parts.push(`${segment.info.calls} ${segment.info.calls === 1 ? "call" : "calls"}`)
+  for (const each of segment.info.counts) parts.push(`${each.name}×${each.count}`)
+  if (segment.info.failed > 0) parts.push(`${segment.info.failed} failed`)
+  return parts.join(" · ")
+}
+
+/** Inner tool-call group fold (Codex style): collapsed by default, expands to the existing tool rows. */
+function ToolGroupFold({
+  segment,
+  running,
+  renderItem,
+}: {
+  segment: TurnToolGroupSegment
+  running: boolean
+  renderItem: (item: PiItem, opts?: FoldRenderOptions) => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const active = running && segment.info.running > 0
+  const detail = toolGroupDetail(segment)
+  return (
+    <PiTurnFold
+      part="tool-group-fold"
+      label={active ? "running" : "took"}
+      detail={detail || undefined}
+      running={active}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      {open ? segment.items.map((item) => renderItem(item, { showRetry: false })) : null}
+    </PiTurnFold>
+  )
+}
+
+function ProcessSegments({
+  segments,
+  running,
+  renderItem,
+}: {
+  segments: readonly TurnProcessSegment[]
+  running: boolean
+  renderItem: (item: PiItem, opts?: FoldRenderOptions) => ReactNode
+}) {
+  return (
+    <>
+      {segments.map((segment) =>
+        segment.kind === "text" ? (
+          <Fragment key={segment.key}>{renderItem(segment.item, { showRetry: false })}</Fragment>
+        ) : (
+          <ToolGroupFold key={segment.key} segment={segment} running={running} renderItem={renderItem} />
+        ),
+      )}
+    </>
+  )
+}
+
+/** One folded turn (Codex double-layer): while running, inner tool groups and text stay inline; once settled, an outer duration-only fold hides the whole process above the final report. */
 function FoldedTurnContent({
   turn,
-  foldInfo,
   running,
   duration,
-  startAt,
   now,
   subagents,
   finalReport,
   finalReplyMeta,
-  thinkingSince,
   showRetry,
   renderItem,
 }: {
   turn: Turn
-  foldInfo: ReturnType<typeof turnFoldOf>
   running: boolean
   duration: number | null
-  startAt: number | null
   now: number
   subagents?: readonly PiSubagent[]
   finalReport: PiAssistantItem | null
   finalReplyMeta: string | null
-  thinkingSince?: ReadonlyMap<string, number>
   showRetry: boolean
   renderItem: (item: PiItem, opts?: FoldRenderOptions) => ReactNode
 }) {
@@ -624,43 +668,39 @@ function FoldedTurnContent({
     wasRunning.current = running
   }, [running])
 
-  const elapsed = running ? (startAt != null ? Math.max(0, now - startAt) : null) : duration
-  const timeText = elapsed != null ? piDuration(elapsed, { zero: true }) : null
-  const label = running ? (timeText ? `running ${timeText}` : "running") : timeText ? `took ${timeText}` : "completed"
-  const parts: string[] = []
-  if (foldInfo.calls > 0) parts.push(`${foldInfo.calls} ${foldInfo.calls === 1 ? "call" : "calls"}`)
-  for (const each of foldInfo.counts) parts.push(`${each.name}×${each.count}`)
-  if (foldInfo.failed > 0) parts.push(`${foldInfo.failed} failed`)
-  const detail = parts.join(" · ")
-  const lastAssistant = lastAssistantOf(turn)
   const afterFinal = persistentItemsAfterFinalReport(turn)
+  const subagentRows = subagents && subagents.length > 0 ? <SubagentRows subagents={subagents} now={now} /> : null
+  const persistentBefore = persistentItemsBeforeFinalReport(turn).map((item) => renderItem(item, { showRetry: false }))
+  const afterFinalRows =
+    afterFinal.length > 0 ? (
+      <div data-pi-part="after-final" className="mt-(--cw-space-6)">
+        {afterFinal.map((item) => renderItem(item, { showRetry: false }))}
+      </div>
+    ) : null
+
+  if (running) {
+    return (
+      <>
+        <ProcessSegments segments={turnProcessSegments(turn, true)} running renderItem={renderItem} />
+        {subagentRows}
+        {persistentBefore}
+        {afterFinalRows}
+      </>
+    )
+  }
+
+  const timeText = duration != null ? piDuration(duration, { zero: true }) : null
+  const label = timeText ? `took ${timeText}` : "completed"
 
   return (
     <>
-      <PiTurnFold label={label} detail={detail || undefined} running={running} open={expanded} onOpenChange={setExpanded}>
-        {expanded
-          ? foldedProcessItems(turn, running).map((item) =>
-              renderItem(item, {
-                thinkingSince: running && item === lastAssistant ? thinkingSince : undefined,
-                showRetry: false,
-              }),
-            )
-          : null}
+      <PiTurnFold label={label} running={false} open={expanded} onOpenChange={setExpanded}>
+        {expanded ? <ProcessSegments segments={turnProcessSegments(turn, false)} running={false} renderItem={renderItem} /> : null}
       </PiTurnFold>
-      {subagents && subagents.length > 0 ? <SubagentRows subagents={subagents} now={now} /> : null}
-      {persistentItemsBeforeFinalReport(turn).map((item) => renderItem(item, { showRetry: false }))}
-      {running
-        ? expanded
-          ? null
-          : visibleTextItems(turn).map((item) => renderItem(item, { showRetry: false }))
-        : finalReport
-          ? renderItem(finalReport, { replyMeta: finalReplyMeta, showRetry })
-          : null}
-      {afterFinal.length > 0 ? (
-        <div data-pi-part="after-final" className="mt-(--cw-space-6)">
-          {afterFinal.map((item) => renderItem(item, { showRetry: false }))}
-        </div>
-      ) : null}
+      {subagentRows}
+      {persistentBefore}
+      {finalReport ? renderItem(finalReport, { replyMeta: finalReplyMeta, showRetry }) : null}
+      {afterFinalRows}
     </>
   )
 }

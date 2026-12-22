@@ -444,8 +444,8 @@ export function PiToolLine({
 }
 
 /**
- * Folded turn summary (pi-tidy style): the whole process of one turn folds behind a
- * single clickable row; status and tool counts stay visible while folded.
+ * Fold summary row (Codex double-layer style): the outer row shows only the turn duration;
+ * inner tool-group rows keep the call/count summary. Same clickable-row styling at both levels.
  */
 export function PiTurnFold({
   label,
@@ -453,6 +453,7 @@ export function PiTurnFold({
   running,
   open,
   onOpenChange,
+  part = "turn-fold",
   children,
 }: {
   label: ReactNode
@@ -460,13 +461,14 @@ export function PiTurnFold({
   running?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  part?: "turn-fold" | "tool-group-fold"
   children?: ReactNode
 }) {
   const isStatic = usePiStatic()
   const effective = !!open
   return (
     <Collapsible.Root
-      data-pi-part="turn-fold"
+      data-pi-part={part}
       data-state={running ? "running" : "done"}
       open={effective}
       onOpenChange={onOpenChange}
