@@ -990,7 +990,7 @@ export function attachDiagState(env: any = process.env, now: number = Date.now()
 }
 
 /* ---------------- get_file: read-only files inside the current session cwd ---------------- */
-/** Per-file cap 5 MB: text may be truncated, images are not (truncated base64 is invalid). */
+/** Per-file cap 5 MB: text may be truncated, images/documents are not (truncated base64 is invalid). */
 export const FILE_MAX_BYTES = 5 * 1024 * 1024;
 
 const FILE_IMAGE_MIME: Record<string, string> = {
@@ -999,6 +999,10 @@ const FILE_IMAGE_MIME: Record<string, string> = {
   jpeg: "image/jpeg",
   gif: "image/gif",
   webp: "image/webp",
+};
+
+const FILE_BINARY_MIME: Record<string, string> = {
+  pdf: "application/pdf",
 };
 
 const FILE_TEXT_MIME: Record<string, string> = {
@@ -1026,12 +1030,13 @@ const FILE_SUFFIX_MAX_DEPTH = 6;
 const FILE_SUFFIX_MAX_ENTRIES = 2500;
 const FILE_SUFFIX_MAX_MS = 60;
 
-/** Classify by extension: png/jpeg/gif/webp as base64, others as UTF-8 text (unknown extensions are sniffed for binary). */
-export function mimeForFile(name: any): { kind: "image" | "text"; mimeType: string } {
+/** Classify by extension: png/jpeg/gif/webp as images, pdf as downloadable binary, others as UTF-8 text (unknown extensions are sniffed for binary). */
+export function mimeForFile(name: any): { kind: "image" | "text" | "binary"; mimeType: string } {
   const base = String(name || "");
   const dot = base.lastIndexOf(".");
   const ext = dot >= 0 ? base.slice(dot + 1).toLowerCase() : "";
   if (Object.prototype.hasOwnProperty.call(FILE_IMAGE_MIME, ext)) return { kind: "image", mimeType: FILE_IMAGE_MIME[ext] };
+  if (Object.prototype.hasOwnProperty.call(FILE_BINARY_MIME, ext)) return { kind: "binary", mimeType: FILE_BINARY_MIME[ext] };
   if (Object.prototype.hasOwnProperty.call(FILE_TEXT_MIME, ext)) return { kind: "text", mimeType: FILE_TEXT_MIME[ext] };
   return { kind: "text", mimeType: "text/plain" };
 }
@@ -1189,7 +1194,7 @@ function decodeUtf8Prefix(buf: Buffer, cutTail: boolean): string | null {
  * Read a regular file inside root and return the get_file contract:
  *   { name, mimeType, size, encoding:"utf8"|"base64", data, truncated }
  * Security boundary: regular files only (no directories/pipes/devices); paths and symlinks cannot escape root.
- * Text over 5 MB returns the first 5 MB with truncated:true; images over 5 MB are rejected (partial base64 cannot render).
+ * Text over 5 MB returns the first 5 MB with truncated:true; images/documents over 5 MB are rejected (partial base64 cannot be decoded).
  */
 export function readFileInRoot(root: any, requested: any, platform: string = process.platform) {
   const real = resolveFileInRoot(root, requested, platform);
@@ -1221,9 +1226,9 @@ export function readFileInRoot(root: any, requested: any, platform: string = pro
     if (!Number.isFinite(size) || size < 0) throw new RemoteError("internal", "Unable to determine file size");
     const name = path.basename(real);
     const info = mimeForFile(name);
-    if (info.kind === "image") {
+    if (info.kind === "image" || info.kind === "binary") {
       if (size > FILE_MAX_BYTES) {
-        throw new RemoteError("payload_too_large", `Image is too large (${size} bytes, limit ${FILE_MAX_BYTES} bytes); refusing to return a truncated image`);
+        throw new RemoteError("payload_too_large", `File is too large (${size} bytes, limit ${FILE_MAX_BYTES} bytes); refusing to return truncated base64 data`);
       }
       const buf = readFdBytes(fd, size);
       return {
@@ -1743,7 +1748,7 @@ export function stopAttachWindow(
  * Transport and safety rules:
  *   - Triggered asynchronously only when an assistant message finishes (message_end), staggered at 25ms, never blocking live conversation events;
  *   - At most 8 files prefetched per reply, max 512 KB per file (larger files are fetched on demand via get_file, up to 5 MB);
- *   - Strictly goes through the resolveFileInRoot / readFileInRoot path jail; only uploads regular UTF-8 text or small images inside cwd, skipping out-of-bounds or binary files;
+ *   - Strictly goes through the resolveFileInRoot / readFileInRoot path jail; only uploads regular UTF-8 text, small images, or small PDFs inside cwd, skipping out-of-bounds or unsupported binary files;
  *   - Never prefetches plaintext to the relay for encrypted rooms (contentReady / roomKeyCache);
  *   - Deduplicates locally by (roomId, realPath, mtimeMs, size) for 4 minutes to avoid re-uploading unchanged files;
  *   - Sends file_cache_invalidate immediately after write/edit tools finish so stale content is not served within the 5-minute TTL.
@@ -1769,7 +1774,7 @@ const PREFETCH_EXTENSIONS = new Set([
   "proto", "graphql", "gql", "prisma", "sql", "xml", "plist", "svg", "csv", "tsv",
   "txt", "text", "log", "lock", "diff", "patch", "gradle", "cmake", "mk", "tf", "tfvars", "hcl",
   "service", "socket", "timer", "desktop",
-  "png", "jpg", "jpeg", "gif", "webp",
+  "png", "jpg", "jpeg", "gif", "webp", "pdf",
 ]);
 
 const PREFETCH_FILENAMES = new Set([

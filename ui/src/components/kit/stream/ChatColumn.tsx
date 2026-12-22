@@ -102,7 +102,7 @@ export function ChatColumn({
         <div
           ref={scrollerRef}
           data-cw-scroller=""
-          className="absolute inset-0 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
         >
           <div className={gutter}>

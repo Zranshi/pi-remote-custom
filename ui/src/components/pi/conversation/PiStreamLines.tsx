@@ -62,7 +62,7 @@ export function PiReceipt({
       )}
     >
       {spinner && <PiSpinner size={12} tone="muted" label="Working" />}
-      <span className="min-w-0">
+      <span className="min-w-0 [overflow-wrap:anywhere]">
         {children}
         {more && <PiMore />}
       </span>
@@ -160,7 +160,7 @@ export function PiTurnError({
     <div data-pi-part="turn-error">
       <ReceiptLine className="flex items-start gap-1.5 text-(--cw-pi-error,var(--cw-red))">
         <CircleAlert aria-hidden size={14} strokeWidth={1.5} className="mt-[calc((var(--cw-leading-base)_-_14px)/2)] shrink-0" />
-        <span className="min-w-0">
+        <span className="min-w-0 [overflow-wrap:anywhere]">
           {children}
           {detail && (
             <>
@@ -481,7 +481,7 @@ export function PiTurnFold({
         >
           <Shimmer on={!!running && !isStatic}>{label}</Shimmer>
         </span>
-        {detail != null && <span className={cn("min-w-0", T_SECONDARY)}>{detail}</span>}
+        {detail != null && <span className={cn("min-w-0 [overflow-wrap:anywhere]", T_SECONDARY)}>{detail}</span>}
         <PiDisclosure open={effective} className="group-hover/tf:text-(--cw-text-2)" />
       </Collapsible.Trigger>
       <Collapsible.Content

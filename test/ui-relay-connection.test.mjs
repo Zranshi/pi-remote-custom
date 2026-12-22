@@ -230,3 +230,13 @@ test("wiring: useRelay exposes isViaTunnel and PiApp renders TUNNEL_COPY.badge (
   const fake = readFileSync(new URL("../ui/src/pi/dev/fakeRelay.ts", import.meta.url), "utf8")
   assert.match(fake, /isViaTunnel: false/, "fake relay includes isViaTunnel default")
 })
+
+
+test("windowed full snapshot exposes Load earlier backfill without the safety-cap warning", () => {
+  const relay = relaySource()
+  assert.match(relay, /const hasEarlier = msg\.truncated === true \|\| msg\.windowed === true/, "windowed snapshots drive history backfill state")
+  assert.match(relay, /if \(msg\.truncated === true\) \{\s*setNotice\(/, "truncation warning remains scoped to safety-cap truncation")
+  const at = relay.indexOf("const hasEarlier = msg.truncated === true || msg.windowed === true")
+  const applyAt = relay.indexOf("applyHistory({ room: roomRef.current || \"\", status: hasEarlier", at)
+  assert.ok(applyAt > at, "history state uses hasEarlier")
+})

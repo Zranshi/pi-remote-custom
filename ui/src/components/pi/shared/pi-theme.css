@@ -15,6 +15,8 @@
   --cw-pi-error: var(--cw-red);
   /* Readable gray text (receipt lines, trailing timestamps, group headers, status lines, descriptions): ~5.0:1 on #F7F7F7, ~4.7:1 on sidebar #EEEEEE (pending user confirmation 14) */
   --cw-pi-text-secondary: #6a6b6d;
+  /* Running-verb shimmer highlight (stream.css): on a light surface the near-black --cw-text is too close to the gray verb, so the sweep lightens toward the surface instead */
+  --cw-pi-shimmer-highlight: #c8c8cc;
   --cw-pi-status-line-bg: var(--cw-chip-bg);
   --cw-pi-approval-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.14);
   --cw-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.03);
@@ -260,6 +262,8 @@
   --cw-text: #ededef;
   --cw-text-2: #b4b4b8;
   --cw-text-3: #8e8e93;
+  /* Dark: bright band over the gray verb (original look, kept as-is) */
+  --cw-pi-shimmer-highlight: #ededef;
   --cw-text-4: #66666b;
   --cw-text-on-primary: #161617;
   /* Neutral input focus border: 4.6:1 on dark --cw-surface #222224; light value in light block above */

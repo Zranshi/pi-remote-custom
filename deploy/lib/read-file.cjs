@@ -3,7 +3,7 @@
  * Used by `deploy/attach.cjs` to handle `get_file` for archived/unloaded sessions or when no active extension room exists:
  *   - Strict path jail: relative/absolute paths and symlinks cannot escape the allowed root
  *   - On ENOENT for relative paths, runs a bounded suffix lookup inside root and includes `resolvedPath` in the response
- *   - Text up to 5 MB (UTF-8 boundary-safe truncation), images up to 5 MB (base64); rejects directories and binary files
+ *   - Text up to 5 MB (UTF-8 boundary-safe truncation), images and PDFs up to 5 MB (base64); rejects directories and unsupported binary files
  */
 "use strict";
 
@@ -18,6 +18,10 @@ const FILE_IMAGE_MIME = {
   jpeg: "image/jpeg",
   gif: "image/gif",
   webp: "image/webp",
+};
+
+const FILE_BINARY_MIME = {
+  pdf: "application/pdf",
 };
 
 const FILE_TEXT_MIME = {
@@ -72,6 +76,7 @@ function mimeForFile(name) {
   const dot = base.lastIndexOf(".");
   const ext = dot >= 0 ? base.slice(dot + 1).toLowerCase() : "";
   if (Object.prototype.hasOwnProperty.call(FILE_IMAGE_MIME, ext)) return { kind: "image", mimeType: FILE_IMAGE_MIME[ext] };
+  if (Object.prototype.hasOwnProperty.call(FILE_BINARY_MIME, ext)) return { kind: "binary", mimeType: FILE_BINARY_MIME[ext] };
   if (Object.prototype.hasOwnProperty.call(FILE_TEXT_MIME, ext)) return { kind: "text", mimeType: FILE_TEXT_MIME[ext] };
   return { kind: "text", mimeType: "text/plain" };
 }
@@ -229,9 +234,9 @@ function readFileInRoot(root, requested, platform = process.platform) {
     if (!Number.isFinite(size) || size < 0) throw new FileReadError("internal", "Unable to determine file size");
     const name = path.basename(real);
     const info = mimeForFile(name);
-    if (info.kind === "image") {
+    if (info.kind === "image" || info.kind === "binary") {
       if (size > FILE_MAX_BYTES) {
-        throw new FileReadError("payload_too_large", `Image is too large (${size} bytes, limit ${FILE_MAX_BYTES} bytes); refusing to return a truncated image`);
+        throw new FileReadError("payload_too_large", `File is too large (${size} bytes, limit ${FILE_MAX_BYTES} bytes); refusing to return truncated base64 data`);
       }
       const buf = readFdBytes(fd, size);
       return {

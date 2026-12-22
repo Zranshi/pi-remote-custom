@@ -2324,6 +2324,7 @@ export const JA: Record<string, string> = {
   "Unable to decrypt": "復号できません",
   "This message couldn't be decrypted (content key mismatch or ciphertext corrupted)": "このメッセージは復号できません（コンテンツキーの不一致、または暗号文の破損）",
   "Encrypted": "暗号化済み",
+  "Unencrypted": "未暗号化",
   "This message is encrypted; this device doesn't have a content key to open it yet": "このメッセージは暗号化されています。このデバイスにはまだ開くためのコンテンツキーがありません",
   "No context usage yet": "コンテキスト使用量はまだありません",
   "Window unknown": "ウィンドウ不明",

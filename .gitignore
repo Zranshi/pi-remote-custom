@@ -28,3 +28,8 @@ mock-evidence/
 
 # Internal task materials: only curated Markdown is committed; logs, evidence, env, screenshots, and worktrees stay untracked
 /.agents/
+
+# local backups and per-device key material
+.env.bak-*
+.migration-*/
+pi-remote-device.key.json

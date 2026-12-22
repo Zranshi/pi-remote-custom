@@ -439,7 +439,7 @@ export function PiPhonePage({
           <div
             ref={scrollerRef}
             data-pi-scroller=""
-            className="absolute inset-0 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <div ref={contentRef} className={cn("flow-root", contentClassName)}>
               {children}

@@ -61,7 +61,7 @@ function PiFileChip({ path, line, endLine, label }: { path: string; line?: numbe
       }
     >
       <FileText size={12} strokeWidth={1.7} aria-hidden className="shrink-0 opacity-80" />
-      <span className="truncate">{label ?? middleTruncateText(piBaseName(path), 32)}</span>
+      <span className="min-w-0 max-w-full truncate">{label ?? middleTruncateText(piBaseName(path), 32)}</span>
       {lineBadge && <span className="pi-citation-line">{lineBadge}</span>}
     </FileChip>
   )
@@ -133,7 +133,7 @@ function Node({ node }: { node: PiProseNode }): ReactNode {
   if ("table" in node)
     return (
       // Independent horizontal scroll container with horizontal borders only (D05 / session-archived)
-      <div data-pi-part="table" className={TABLE_WRAP}>
+      <div data-pi-part="table" className={cn(TABLE_WRAP, "max-w-full")}>
         <table className={TABLE}>
           <thead>
             <tr className="border-b border-(--cw-border)">
@@ -294,7 +294,7 @@ const MD_COMPONENTS: Components = {
     </MdLink>
   ),
   table: ({ children }) => (
-    <div data-pi-part="table" className={TABLE_WRAP}>
+    <div data-pi-part="table" className={cn(TABLE_WRAP, "max-w-full")}>
       <table
         className={cn(
           TABLE,
@@ -457,7 +457,7 @@ const THINKING_COMPONENTS: Components = {
   blockquote: ({ children }) => <blockquote className={cn(THINKING_BLOCK, "border-l-2 border-(--cw-divider) pl-2")}>{children}</blockquote>,
   hr: () => <hr className="my-(--cw-space-2) border-(--cw-divider) first:mt-0 last:mb-0" />,
   table: ({ children }) => (
-    <div className={cn(THINKING_BLOCK, "overflow-x-auto")}>
+    <div className={cn(THINKING_BLOCK, "max-w-full overflow-x-auto")}>
       <table className="w-full border-collapse text-(length:--cw-text-sm) [&_tr]:border-b [&_tr]:border-(--cw-divider)">{children}</table>
     </div>
   ),

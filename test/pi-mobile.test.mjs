@@ -62,6 +62,18 @@ test("P11: folders collapsed by default and group headers omit session count (de
   assert.equal(home.includes("pm-group-count"), false, "group header never shows session count")
 })
 
+test("P11 mobile list defaults to folders and has no Home/More nav buttons", async () => {
+  const home = await read("ui/src/pi/mobile/MobileListHome.tsx")
+  assert.equal(home.includes('data-home-view={archiveView ? "archive" : "folders"}'), true)
+  assert.equal(home.includes("showFolders"), false, "folder view is always on; no Home/More toggle state")
+  assert.equal(home.includes('t("Home")'), false)
+  assert.equal(home.includes('t("More")'), false)
+  assert.equal(home.includes("pm-chats-section"), false, "legacy flat chats view removed")
+  assert.equal(home.includes("pm-group-more"), true, "folder/session groups still rendered")
+  const swipe = await read("ui/src/pi/mobile/SwipeRow.tsx")
+  assert.equal(swipe.includes('data-marker={indicator ?? tone}'), true, "folder rows keep the idle/non-idle status dot")
+})
+
 test("P11 a11y/tokens: mobile.css maps real --sb-* vars; drawer/long-press/search/radio keyboard paths exist", async () => {
   const css = await read("ui/src/pi/mobile/mobile.css")
   for (const token of ["--sb-t1", "--sb-t2", "--sb-t3", "--sb-t4", "--sb-t5", "--sb-pill-bg", "--sb-hover-bg", "--sb-selected-bg", "--sb-run", "--sb-backdrop"]) {

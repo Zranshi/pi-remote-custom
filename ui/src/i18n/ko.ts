@@ -2324,6 +2324,7 @@ export const KO: Record<string, string> = {
   "Unable to decrypt": "복호화할 수 없습니다",
   "This message couldn't be decrypted (content key mismatch or ciphertext corrupted)": "이 메시지를 복호화할 수 없습니다(콘텐츠 키 불일치 또는 암호문 손상)",
   "Encrypted": "암호화됨",
+  "Unencrypted": "암호화 안 됨",
   "This message is encrypted; this device doesn't have a content key to open it yet": "이 메시지는 암호화되어 있으며, 이 기기에는 아직 열 수 있는 콘텐츠 키가 없습니다",
   "No context usage yet": "아직 컨텍스트 사용량이 없습니다",
   "Window unknown": "윈도우 알 수 없음",

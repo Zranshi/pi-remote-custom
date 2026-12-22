@@ -1988,12 +1988,13 @@ export function useRelay() {
           noteFileCapped(typeof msg.room === "string" && msg.room ? msg.room : roomRef.current)
         }
         // History backfill (R2-5): full snapshot replaces generation; reset cursor and entry state (bump gen to void in-flight backfill);
-        // show "Load earlier" only when truncated, hide when history is complete.
+        // show "Load earlier" when the snapshot is truncated or deliberately windowed to the recent turns, hide when complete.
         historyGenRef.current += 1
         historyCursorRef.current = null
         // Full replacement: cached windows may belong to another branch, invalidate (UI relay M-5).
         historyCacheRef.current = null
-        applyHistory({ room: roomRef.current || "", status: msg.truncated === true ? "more" : "done", error: "", truncated: msg.truncated === true, lastAdded: 0 })
+        const hasEarlier = msg.truncated === true || msg.windowed === true
+        applyHistory({ room: roomRef.current || "", status: hasEarlier ? "more" : "done", error: "", truncated: hasEarlier, lastAdded: 0 })
       } else {
         dispatch({ type: "append", messages })
         // Incremental snapshots may bring tool blocks from disconnect window: merge with arrived end metadata once transcript lands.

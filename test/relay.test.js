@@ -128,6 +128,58 @@ async function viewer(relay, source, opts = {}) {
 const user = (text, ts) => ({ role: "user", content: [{ type: "text", text }], timestamp: ts });
 const asst = (text, ts) => ({ role: "assistant", content: [{ type: "text", text }], timestamp: ts, stopReason: "stop" });
 
+test("viewer initial snapshot is windowed to snapshotRecentTurns user turns (older history remains stored)", async (t) => {
+  const relay = await boot(tmpDir(), { snapshotRecentTurns: 2 });
+  t.after(async () => { await relay.close(); });
+  const { c } = await local(relay);
+  t.after(() => c.close());
+  const messages = [];
+  for (let turn = 1; turn <= 4; turn += 1) {
+    messages.push(user(`u${turn}`, turn * 10), asst(`a${turn}`, turn * 10 + 1));
+  }
+  c.send({ type: "snapshot", room: ROOM, messages });
+  const { v } = await viewer(relay);
+  t.after(() => v.close());
+  v.send({ type: "subscribe", room: ROOM });
+  const snap = await v.type("snapshot");
+  assert.equal(snap.windowed, true, "recent-turn window must be advertised explicitly");
+  assert.equal(snap.truncated, false, "windowed is not a safety-cap truncation");
+  assert.deepEqual(
+    snap.messages.map((m) => [m.role, m.content[0].text]),
+    [["user", "u3"], ["assistant", "a3"], ["user", "u4"], ["assistant", "a4"]],
+  );
+
+  // A viewer that reloads / subscribes after an incremental update still gets the tail window, never the whole transcript.
+  c.send({ type: "snapshot", room: ROOM, mode: "append", base: { count: 8, hash: hashOf(messages[7]) }, messages: [user("u5", 50), asst("a5", 51)] });
+  const { v: v2 } = await viewer(relay);
+  t.after(() => v2.close());
+  v2.send({ type: "subscribe", room: ROOM });
+  const snap2 = await v2.type("snapshot");
+  assert.equal(snap2.windowed, true);
+  assert.deepEqual(
+    snap2.messages.map((m) => [m.role, m.content[0].text]),
+    [["user", "u4"], ["assistant", "a4"], ["user", "u5"], ["assistant", "a5"]],
+  );
+});
+
+test("snapshotRecentTurns=0 sends the complete stored transcript to a new viewer", async (t) => {
+  const relay = await boot(tmpDir(), { snapshotRecentTurns: 0 });
+  t.after(async () => { await relay.close(); });
+  const { c } = await local(relay);
+  t.after(() => c.close());
+  const messages = [];
+  for (let turn = 1; turn <= 4; turn += 1) {
+    messages.push(user(`u${turn}`, turn * 10), asst(`a${turn}`, turn * 10 + 1));
+  }
+  c.send({ type: "snapshot", room: ROOM, messages });
+  const { v } = await viewer(relay);
+  t.after(() => v.close());
+  v.send({ type: "subscribe", room: ROOM });
+  const snap = await v.type("snapshot");
+  assert.equal(snap.windowed, undefined);
+  assert.equal(snap.messages.length, 8);
+});
+
 test("register returns storage anchor; viewer auth_result includes boot", async (t) => {
   const relay = await boot();
   t.after(() => relay.close());

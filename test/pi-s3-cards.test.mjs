@@ -1031,3 +1031,14 @@ describe("stream English status and compact terminal card regressions", () => {
     assert.match(settingsHost, /\[canSync,\s*runCommand,\s*relay\.roomId,\s*effectiveScope,\s*allowlistKey\]/)
   })
 })
+
+test("running-verb shimmer highlight is a per-theme token (light uses a lighter gray, dark keeps the bright band)", () => {
+  // Light: --cw-text (#1D1D1F) is nearly the same darkness as the gray verb (#6a6b6d), so the sweep was invisible
+  assert.match(streamCss, /var\(--cw-pi-shimmer-highlight, var\(--cw-text\)\) 50%/)
+  assert.doesNotMatch(streamCss, /\n\s*var\(--cw-text\) 50%,/)
+  const theme = read("ui/src/components/pi/shared/pi-theme.css")
+  const light = theme.slice(0, theme.indexOf('/* ---------- 2. Dark mode'))
+  const dark = theme.slice(theme.indexOf('/* ---------- 2. Dark mode'), theme.indexOf('/* ---------- 3.'))
+  assert.match(light, /--cw-pi-shimmer-highlight: #c8c8cc;/, "light theme sweeps a lighter gray band")
+  assert.match(dark, /--cw-pi-shimmer-highlight: #ededef;/, "dark theme keeps the original bright band")
+})

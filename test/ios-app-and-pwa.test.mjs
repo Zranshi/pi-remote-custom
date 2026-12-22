@@ -652,8 +652,7 @@ test("iOS ChatGPT-style mobile chrome: smoky obsidian/pearl adaptive canvas, flo
   assert.match(listHome, /pm-new-pill/);
   assert.match(listHome, /pm-dock-capsule/);
   assert.match(listHome, /IconCompose/);
-  assert.match(listHome, /IconHome/);
-  assert.match(listHome, /IconGrid/);
+  assert.equal(/IconHome|IconGrid/.test(listHome), false, "list home no longer renders Home/More nav buttons");
 
   const drawer = fs.readFileSync(path.join(ROOT, "ui", "src", "pi", "mobile", "MobileDrawerNav.tsx"), "utf8");
   assert.match(drawer, /IconCompose/);

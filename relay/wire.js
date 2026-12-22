@@ -188,6 +188,9 @@ function snapshotBodyFrom(snapshot) {
   if (snapshot.fileCapped) body += `,"fileCapped":true`;
   if (snapshot.fileWarned) body += `,"fileWarned":true`;
   if (typeof snapshot.dropped === "number" && snapshot.dropped > 0) body += `,"dropped":${snapshot.dropped}`;
+  // Deliberate initial tail window (recentTurns config): earlier history exists on the host and can be
+  // loaded via the UI's backfill; distinct from `truncated` (safety cap / incomplete index warning).
+  if (snapshot.windowed === true) body += `,"windowed":true`;
   if (snapshot.delta) body += `,"delta":true,"baseSeq":${snapshot.baseSeq}`;
   // Enc rooms (design section 7): the frame carries an enc header with the room
   // key info. Callers are responsible for never handing an enc snapshot to a

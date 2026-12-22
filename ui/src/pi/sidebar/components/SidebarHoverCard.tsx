@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { BranchIcon, ClockIcon, FolderTinyIcon, MonitorIcon } from "./icons"
+import { encBadgeLabelOf } from "../../../relay/devices.ts"
 import type { PiSidebarSession, PiSidebarStyle, PiSidebarTheme } from "../types"
 
 export type SidebarHoverAnchor = { rowTop: number; rowBottom: number; sidebarRight: number }
@@ -42,6 +43,7 @@ export function SidebarHoverCard({
   // Portal into .sb-root (not body): escapes .sb-scroll clipping while still inheriting --sb-* tokens
   const container = document.querySelector("[data-pi-sidebar]") ?? document.body
   const tone = session.status.tone
+  const encBadge = encBadgeLabelOf(session.enc, session.encReason)
   return createPortal(
     <div
       ref={ref}
@@ -69,6 +71,7 @@ export function SidebarHoverCard({
         {/* D-3: full timestamp line — same-title stored rows are told apart by it. */}
         {session.dateTimeLabel ? <p className="sb-bubble-sub"><ClockIcon /><span>{session.dateTimeLabel}</span></p> : null}
         {session.deviceName ? <p className="sb-bubble-sub"><MonitorIcon size={12} /><span>{session.deviceName}</span></p> : null}
+        {encBadge ? <p className="sb-bubble-sub"><span>{encBadge}</span></p> : null}
       </div>
     </div>,
     container,

@@ -24,7 +24,7 @@ const { RoomStore } = require("../relay/store.js");
 const { storeSessionArchive, ARCHIVE_MAX_BYTES } = require("../relay/sessionArchive.js");
 const { Rooms, resendFallbackBody } = require("../relay/rooms.js");
 const { AccountIndex, safeKey } = require("../relay/index.js");
-const { loadConfig } = require("../relay/config.js");
+const { loadConfig, DEFAULT_CONFIG, sanitizeNumericConfig } = require("../relay/config.js");
 const { startRelay } = require("../relay/server.js");
 const { snapshotBodyFrom } = require("../relay/wire.js");
 
@@ -568,4 +568,79 @@ test("cap handling 6: capped room remains readable after restart and re-latches 
   });
   assert.equal(b.rooms.get("r1").fileCapped, true, "first flush after restart re-latches cap based on file size");
   assert.equal(fs.statSync(file).size, sizeBefore, "file neither grows nor rotates; old data stays intact");
+});
+
+/* ---------------- snapshotRecentTurns: initial snapshot tail window ---------------- */
+
+test("snapshotRecentTurns: full snapshot keeps only the most recent N user turns; 0 disables windowing", () => {
+  const dir = tmpDir();
+  const s = new RoomStore(dir, { persist: false, prewarm: false });
+  const messages = [];
+  for (let turn = 1; turn <= 8; turn += 1) {
+    messages.push(user(`u${turn}`, turn * 10));
+    messages.push(asst(`a${turn}`, turn * 10 + 1));
+  }
+  s.seedOrMerge("r1", messages);
+  const all = s.snapshot("r1", { recentTurns: 0 });
+  assert.equal(all.items.length, 16);
+  assert.equal(all.windowed, undefined);
+  assert.equal(all.truncated, false);
+
+  const last3 = s.snapshot("r1", { recentTurns: 3 });
+  assert.equal(last3.windowed, true);
+  assert.equal(last3.truncated, false, "deliberate windowing must not set the safety-cap truncated flag");
+  assert.deepEqual(last3.items.map((json) => JSON.parse(json).content[0].text), ["u6", "a6", "u7", "a7", "u8", "a8"]);
+  assert.equal(last3.seq, all.seq);
+  assert.equal(last3.rev, all.rev);
+
+  const last1 = s.snapshot("r1", { recentTurns: 1 });
+  assert.deepEqual(last1.items.map((json) => JSON.parse(json).content[0].text), ["u8", "a8"]);
+
+  const plenty = s.snapshot("r1", { recentTurns: 50 });
+  assert.equal(plenty.items.length, 16);
+  assert.equal(plenty.windowed, undefined, "no window flag when the whole history fits the turn budget");
+});
+
+test("snapshotRecentTurns: delta since is never truncated by the turn window", () => {
+  const dir = tmpDir();
+  const s = new RoomStore(dir, { persist: false, prewarm: false });
+  s.seedOrMerge("r1", [user("u1", 1), asst("a1", 2), user("u2", 3), asst("a2", 4)]);
+  const anchor = s.info("r1");
+  s.seedOrMerge("r1", [user("u1", 1), asst("a1", 2), user("u2", 3), asst("a2", 4), user("u3", 5), asst("a3", 6)]);
+  const delta = s.snapshot("r1", { since: { rev: anchor.rev, seq: anchor.seq }, recentTurns: 1 });
+  assert.equal(delta.delta, true);
+  assert.equal(delta.windowed, undefined);
+  assert.deepEqual(delta.items.map((json) => JSON.parse(json).content[0].text), ["u3", "a3"]);
+});
+
+test("snapshotBodyFrom carries windowed:true (sparse) alongside rev/seq/truncated", () => {
+  const base = { rev: "r1", seq: 9, truncated: false, items: [] };
+  assert.doesNotMatch(snapshotBodyFrom(base), /windowed/);
+  assert.match(snapshotBodyFrom({ ...base, windowed: true }), /"windowed":true/);
+  assert.match(snapshotBodyFrom({ ...base, windowed: true }), /"truncated":false/);
+});
+
+test("loadConfig: snapshotRecentTurns defaults to 3, validates config.json values, and honors env override", () => {
+  assert.equal(DEFAULT_CONFIG.snapshotRecentTurns, 3);
+  const file = path.join(tmpDir(), "config.json");
+  fs.writeFileSync(file, JSON.stringify({ snapshotRecentTurns: -1 }));
+  const warnings = [];
+  const bad = JSON.parse(fs.readFileSync(file, "utf8"));
+  sanitizeNumericConfig(bad, DEFAULT_CONFIG, (msg) => warnings.push(msg));
+  assert.equal(bad.snapshotRecentTurns, 3);
+  assert.ok(warnings.some((m) => m.includes("snapshotRecentTurns")));
+  const cfg = loadConfig(file);
+  assert.equal(cfg.snapshotRecentTurns, 3);
+  const prev = process.env.PI_REMOTE_SNAPSHOT_RECENT_TURNS;
+  try {
+    process.env.PI_REMOTE_SNAPSHOT_RECENT_TURNS = "0";
+    assert.equal(loadConfig(file).snapshotRecentTurns, 0, "0 from env disables windowing");
+    process.env.PI_REMOTE_SNAPSHOT_RECENT_TURNS = "12";
+    assert.equal(loadConfig(file).snapshotRecentTurns, 12);
+    process.env.PI_REMOTE_SNAPSHOT_RECENT_TURNS = "nope";
+    assert.equal(loadConfig(file).snapshotRecentTurns, 3, "invalid env value is ignored");
+  } finally {
+    if (prev === undefined) delete process.env.PI_REMOTE_SNAPSHOT_RECENT_TURNS;
+    else process.env.PI_REMOTE_SNAPSHOT_RECENT_TURNS = prev;
+  }
 });

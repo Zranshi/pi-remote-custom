@@ -298,7 +298,7 @@ function startViewerServer(config, rooms, store, relayContext, onListening, onEr
   relayContext.broadcastControllers = broadcastControllers;
 
   const fullSnapshotBody = (room) =>
-    rooms.snapshotBody(room.id, () => snapshotBodyFrom(store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes })));
+    rooms.snapshotBody(room.id, () => snapshotBodyFrom(store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, recentTurns: config.snapshotRecentTurns })));
 
   /** O2 dialog answer receipt sequence (monotonic in-process counter). */
   let dialogAnswerSeq = 0;
@@ -1257,7 +1257,7 @@ function startViewerServer(config, rooms, store, relayContext, onListening, onEr
             if (!config.persistTranscripts && room.online && room.local && !freshSnap) {
               let mem = null;
               try {
-                mem = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes });
+                mem = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, recentTurns: config.snapshotRecentTurns });
               } catch {
                 mem = null;
               }
@@ -1267,7 +1267,7 @@ function startViewerServer(config, rooms, store, relayContext, onListening, onEr
                 if (since && since.rev) {
                   let delta = null;
                   try {
-                    const snapshot = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, since });
+                    const snapshot = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, since, recentTurns: config.snapshotRecentTurns });
                     if (snapshot && snapshot.delta) delta = snapshot;
                   } catch {}
                   if (delta) {
@@ -1339,7 +1339,7 @@ function startViewerServer(config, rooms, store, relayContext, onListening, onEr
             }
             let body = null;
             if (since && since.rev) {
-              const snap = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, since });
+              const snap = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, since, recentTurns: config.snapshotRecentTurns });
               if (snap && snap.delta) body = snapshotBodyWithFinalFrames(snapshotBodyFrom(snap), room);
             }
             const snapBody = body || fullSnapshotBody(room);

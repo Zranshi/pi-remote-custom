@@ -2324,6 +2324,7 @@ export const FR: Record<string, string> = {
   "Unable to decrypt": "Déchiffrement impossible",
   "This message couldn't be decrypted (content key mismatch or ciphertext corrupted)": "Ce message n'a pas pu être déchiffré (clé de contenu incompatible ou texte chiffré corrompu)",
   "Encrypted": "Chiffré",
+  "Unencrypted": "Non chiffré",
   "This message is encrypted; this device doesn't have a content key to open it yet": "Ce message est chiffré ; cet appareil ne dispose pas encore d'une clé de contenu pour l'ouvrir",
   "No context usage yet": "Aucune utilisation du contexte pour le moment",
   "Window unknown": "Fenêtre inconnue",

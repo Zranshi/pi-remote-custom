@@ -56,5 +56,5 @@ export type AgentProseProps = ComponentPropsWithoutRef<"div">
  * The root is a plain block element so vertical margins of child blocks collapse with adjacent ReceiptLine, VideoCard, etc., matching frame rhythm.
  */
 export function AgentProse({ className, ...rest }: AgentProseProps) {
-  return <div className={cn(STREAM_TEXT, STREAM_INSET, STREAM_FG, "min-w-0", PROSE, className)} {...rest} />
+  return <div className={cn(STREAM_TEXT, STREAM_INSET, STREAM_FG, "min-w-0 [overflow-wrap:anywhere]", PROSE, className)} {...rest} />
 }

@@ -10,7 +10,7 @@ import assert from "node:assert/strict"
 const devices = await import("../ui/src/relay/devices.ts")
 const devicesLogic = await import("../ui/src/pi/settings/pages/devicesLogic.ts")
 
-const { parseRooms, parseEncReason, encBadgeLabelOf, ENC_REASON_LABELS, ENC_FALLBACK_LABEL, mergeDeviceSessions } = devices
+const { parseRooms, parseEncReason, encBadgeLabelOf, encBadgeShortLabelOf, ENC_REASON_LABELS, ENC_FALLBACK_LABEL, mergeDeviceSessions } = devices
 const { plaintextRoomGroupsOf, plaintextRoomTitleOf, PLAINTEXT_ACTION_LABELS } = devicesLogic
 
 test("T-1 parse: encReason survives parseRooms only for known classes", () => {
@@ -64,6 +64,22 @@ test("T-1 labels: badge copy matches the design's state table verbatim", () => {
   assert.equal(encBadgeLabelOf(false, "orphan"), "Unencrypted (device offline)")
   assert.equal(encBadgeLabelOf(false, undefined), "Unencrypted (legacy device)", "undetermined plaintext keeps the legacy label")
   assert.equal(encBadgeLabelOf(false, "sealed"), "Unencrypted (legacy device)", "sealed on a plaintext room is a contradiction: fall back")
+})
+
+test("T-1 row badge: compact state text keeps the full reason in tooltip/hover card and leaves title space", async () => {
+  assert.equal(encBadgeShortLabelOf(undefined), null, "unstated enc state shows no row badge")
+  assert.equal(encBadgeShortLabelOf(true), "Encrypted")
+  assert.equal(encBadgeShortLabelOf(false), "Unencrypted")
+  const { readFileSync } = await import("node:fs")
+  const row = readFileSync(new URL("../ui/src/pi/sidebar/components/SidebarSessionRow.tsx", import.meta.url), "utf8")
+  assert.match(row, /encBadgeShortLabelOf\(session\.enc\)/)
+  assert.match(row, /<span className="sb-row-title">\{session\.title\}<\/span>/)
+  assert.match(row, /<span className="sb-row-enc" title=\{encBadge \?\? undefined\}>\{encShort\}<\/span>/)
+  const card = readFileSync(new URL("../ui/src/pi/sidebar/components/SidebarHoverCard.tsx", import.meta.url), "utf8")
+  assert.match(card, /encBadgeLabelOf\(session\.enc, session\.encReason\)/)
+  assert.match(card, /\{encBadge \? <p className="sb-bubble-sub">/)
+  const css = readFileSync(new URL("../ui/src/pi/sidebar/sidebar.css", import.meta.url), "utf8")
+  assert.match(css, /\.sb-root \.sb-row-enc \{[^}]*max-width: 45%;[^}]*text-overflow: ellipsis;/)
 })
 
 test("T-1 groups: plaintext rooms group by class in design order with bound actions", () => {

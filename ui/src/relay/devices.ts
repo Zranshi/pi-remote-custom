@@ -169,6 +169,14 @@ export function encBadgeLabelOf(enc: boolean | undefined, encReason: RoomEncReas
   return ENC_FALLBACK_LABEL
 }
 
+/** Compact sidebar-row badge text: state only ("Encrypted" / "Unencrypted"), with the
+ *  full reason kept in the tooltip / hover card so the long reason sentence never
+ *  squeezes the session title out of narrow rows. */
+export function encBadgeShortLabelOf(enc: boolean | undefined): string | null {
+  if (enc === undefined) return null
+  return enc ? ENC_REASON_LABELS.sealed : t("Unencrypted")
+}
+
 export type RoomInfo = {
   id: string
   /** Room label registered by extension. Old extensions filled device label (PI_REMOTE_LABEL) when unnamed, so excluded as title source (see sessionTitleOf). */

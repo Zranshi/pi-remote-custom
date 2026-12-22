@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react"
 import { PiMenu } from "@/components/pi/shared/PiOverlay"
-import { encBadgeLabelOf } from "../../../relay/devices.ts"
+import { encBadgeLabelOf, encBadgeShortLabelOf } from "../../../relay/devices.ts"
 import { ArchiveIcon, MoreIcon, PinIcon, UnarchiveIcon } from "./icons"
 import { SidebarHoverCard, type SidebarHoverAnchor } from "./SidebarHoverCard"
 import type { PiSidebarSession, PiSidebarStyle, PiSidebarTheme } from "../types"
@@ -112,6 +112,7 @@ export function SidebarSessionRow({
   // Phase 4 T-1: the badge names the plaintext reason when the relay derived
   // one; null keeps the row badge-free (relay never stated the enc state).
   const encBadge = encBadgeLabelOf(session.enc, session.encReason)
+  const encShort = encBadgeShortLabelOf(session.enc)
   const pinLabel = session.pinned ? t("Unpin") : t("Pin")
   const archiveLabel = archiveView ? t("Unarchive") : t("Archive")
   const row = (
@@ -137,7 +138,7 @@ export function SidebarSessionRow({
       >
         <span className="sb-marker" aria-hidden data-tone={session.status.tone} />
         <span className="sb-row-title">{session.title}</span>
-        {encBadge ? <span className="sb-row-enc">{encBadge}</span> : null}
+        {encShort ? <span className="sb-row-enc" title={encBadge ?? undefined}>{encShort}</span> : null}
       </button>
       <span className="sb-row-right">
         <span className="sb-row-actions" data-p11-surface="P11-SIDE-09">

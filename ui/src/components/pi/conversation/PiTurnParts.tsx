@@ -251,7 +251,7 @@ export function PiUserTurn({
       {/* 12px below card (16px above card collapses with 24px turn gap): turn content hugs its own prompt */}
       <UserMessage variant="card" align="right" className={cn("max-w-[85%]", status != null ? "mb-1" : "mb-(--cw-space-3)")}>
         <div className={cn(remote && "pr-5")}>
-          {item.text && <div className="whitespace-pre-wrap">{item.text}</div>}
+          {item.text && <div className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</div>}
           {item.images.length > 0 && (
             <div className={cn(item.text && "mt-2", "mb-1")}>
               <PiImageGrid

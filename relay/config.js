@@ -52,6 +52,9 @@ const DEFAULT_CONFIG = {
   cacheMaxBytes: 16 * 1024 * 1024, // Per-room hot cache byte cap (large tool outputs must not exhaust memory)
   maxSnapshotRecords: 10000, // Snapshot safety valve: max records delivered per room
   maxSnapshotBytes: 24 * 1024 * 1024, // Snapshot safety valve: max bytes delivered per room (must remain digestible on mobile)
+  // Initial full snapshot window: deliver only the most recent N user turns (0 disables the window and sends the whole stored snapshot).
+  // Older history remains in the store and is loaded on demand by the UI's existing "Load earlier" backfill (which reads session entries on the host).
+  snapshotRecentTurns: 3,
   flushIntervalMs: 200,  // Batch flush interval
   retentionDays: 30,     // Room file retention in days (expired files are pruned)
   // Per-room transcript file hard cap in bytes (all segments summed). Only
@@ -137,6 +140,7 @@ const NUMERIC_CONFIG_FIELDS = {
   cacheMaxBytes: { min: 1 },
   maxSnapshotRecords: { min: 1 },
   maxSnapshotBytes: { min: 1 },
+  snapshotRecentTurns: { min: 0 },
   flushIntervalMs: { min: 1 },
   retentionDays: { min: 1 },
   persistMaxRoomBytes: { min: 0 },
@@ -296,6 +300,11 @@ function loadConfig(configPath = path.join(__dirname, "config.json")) {
   config.serverName = cleanServerName(config.serverName);
   if (process.env.PI_REMOTE_PUBLIC_URL != null) config.publicUrl = String(process.env.PI_REMOTE_PUBLIC_URL).trim();
   else config.publicUrl = typeof config.publicUrl === "string" ? config.publicUrl.trim() : "";
+  const recentTurnsEnv = process.env.PI_REMOTE_SNAPSHOT_RECENT_TURNS;
+  if (recentTurnsEnv != null && recentTurnsEnv !== "") {
+    if (/^\s*\d+\s*$/.test(recentTurnsEnv) && Number.isSafeInteger(Number(recentTurnsEnv))) config.snapshotRecentTurns = Number(recentTurnsEnv);
+    else console.error(`[config] invalid PI_REMOTE_SNAPSHOT_RECENT_TURNS (expected integer >= 0): ignoring`);
+  }
   if (process.env.PI_REMOTE_RELAY_ACCOUNT) config.accountId = process.env.PI_REMOTE_RELAY_ACCOUNT;
   config.accountId = normalizeAccount(config.accountId);
   const persistEnv = process.env.PI_REMOTE_PERSIST_TRANSCRIPTS;

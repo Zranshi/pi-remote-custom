@@ -1200,7 +1200,7 @@ function startLocalServer(config, rooms, store, relayContext, onListening, onErr
     let sent = false;
     let full = false;
     if (storeResult.reset || storeResult.seeded) {
-      const snap = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes });
+      const snap = store.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, recentTurns: config.snapshotRecentTurns });
       // E1: published snapshots carry the room's in-TTL delivery finals.
       broadcast(snapViewers(room), snapshotFrame(room, snapshotBodyWithFinalFrames(snapshotBodyFrom(snap), room)), config);
       sent = true;

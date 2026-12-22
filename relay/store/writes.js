@@ -40,6 +40,32 @@ const {
   remoteEchoMatches,
 } = require("./codec");
 
+/** Role of a pre-serialized snapshot item (plaintext message or encrypted envelope), or null when unreadable. */
+function snapshotItemRole(item) {
+  if (item && typeof item === "object") return typeof item.role === "string" ? item.role : null;
+  if (typeof item !== "string") return null;
+  try {
+    const parsed = JSON.parse(item);
+    return parsed && typeof parsed.role === "string" ? parsed.role : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Index of the oldest item to deliver for the most recent `maxTurns` user turns (a turn starts at each user message).
+ *  Returns 0 when the snapshot has fewer/equal turns or maxTurns <= 0 (no windowing). Scans backward and stops at
+ *  the maxTurns-th user message from the end, so normal sessions parse only the tail window. */
+function recentTurnStart(items, maxTurns) {
+  if (!Number.isSafeInteger(maxTurns) || maxTurns <= 0 || !Array.isArray(items)) return 0;
+  let seen = 0;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    if (snapshotItemRole(items[index]) !== "user") continue;
+    seen += 1;
+    if (seen === maxTurns) return index;
+  }
+  return 0;
+}
+
 const writeMethods = {
   // ---------- Tool-end metadata ----------
 
@@ -1190,7 +1216,7 @@ const writeMethods = {
     }
   },
 
-  _snapshot(roomId, { limit = 10000, maxBytes = 24 * 1024 * 1024, since = null } = {}) {
+  _snapshot(roomId, { limit = 10000, maxBytes = 24 * 1024 * 1024, since = null, recentTurns = 0 } = {}) {
     const room = this._room(roomId);
     if (!room) return null;
     this._flush(room);
@@ -1209,7 +1235,12 @@ const writeMethods = {
     if (full.truncated) {
       console.warn(`[store] room ${room.id} snapshot truncated: delivered ${full.items.length} items (hit ${limit} items / ${Math.round(maxBytes / 1048576)}MB cap)`);
     }
-    return { rev: room.rev, seq: room.seq, truncated, delta: false, baseSeq: 0, items: full.items, ...(encFields || {}), ...(capFields || {}) };
+    // Deliberate tail window for initial viewers: keep the most recent N user turns; older records remain stored for backfill.
+    // Windowed is distinct from truncated so the UI can offer "Load earlier" without showing the safety-cap warning.
+    const turnStart = recentTurnStart(full.items, recentTurns);
+    const windowed = turnStart > 0;
+    const items = windowed ? full.items.slice(turnStart) : full.items;
+    return { rev: room.rev, seq: room.seq, truncated, delta: false, baseSeq: 0, items, ...(windowed ? { windowed: true } : {}), ...(encFields || {}), ...(capFields || {}) };
   },
 
   /** Cap fields for snapshot results: sparse, present only when there is

@@ -637,7 +637,7 @@ function snapshotBodyWithFinalFrames(body, room) {
 function resendFallbackBody(config, transcriptStore, room) {
   let snapshot = null;
   try {
-    snapshot = transcriptStore.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes });
+    snapshot = transcriptStore.snapshot(room.id, { limit: config.maxSnapshotRecords, maxBytes: config.maxSnapshotBytes, recentTurns: config.snapshotRecentTurns });
   } catch (snapshotError) {
     log("resend fallback snapshot read failed; using anchor frame:", room.id, snapshotError.message);
   }

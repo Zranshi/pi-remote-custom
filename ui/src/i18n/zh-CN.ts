@@ -2324,6 +2324,7 @@ export const ZH_CN: Record<string, string> = {
   "Unable to decrypt": "无法解密",
   "This message couldn't be decrypted (content key mismatch or ciphertext corrupted)": "这条消息无法解密（内容钥不匹配或密文损坏）",
   "Encrypted": "已加密",
+  "Unencrypted": "未加密",
   "This message is encrypted; this device doesn't have a content key to open it yet": "这条消息已加密，本机还没有能打开它的内容钥",
   "No context usage yet": "还没有上下文占用",
   "Window unknown": "窗口未知",

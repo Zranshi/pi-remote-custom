@@ -4,7 +4,7 @@
  * Transport and safety rules:
  *   - Triggered asynchronously only when an assistant message finishes (message_end), staggered at 25ms, never blocking live conversation events;
  *   - At most 8 files prefetched per reply, max 512 KB per file (larger files are fetched on demand via get_file, up to 5 MB);
- *   - Strictly goes through the resolveFileInRoot / readFileInRoot path jail; only uploads regular UTF-8 text or small images inside cwd, skipping out-of-bounds or binary files;
+ *   - Strictly goes through the resolveFileInRoot / readFileInRoot path jail; only uploads regular UTF-8 text, small images, or small PDFs inside cwd, skipping out-of-bounds or unsupported binary files;
  *   - Never prefetches plaintext to the relay for encrypted rooms (contentReady / roomKeyCache);
  *   - Deduplicates locally by (roomId, realPath, mtimeMs, size) for 4 minutes to avoid re-uploading unchanged files;
  *   - Sends file_cache_invalidate immediately after write/edit tools finish so stale content is not served within the 5-minute TTL.
@@ -32,7 +32,7 @@ const PREFETCH_EXTENSIONS = new Set([
   "proto", "graphql", "gql", "prisma", "sql", "xml", "plist", "svg", "csv", "tsv",
   "txt", "text", "log", "lock", "diff", "patch", "gradle", "cmake", "mk", "tf", "tfvars", "hcl",
   "service", "socket", "timer", "desktop",
-  "png", "jpg", "jpeg", "gif", "webp",
+  "png", "jpg", "jpeg", "gif", "webp", "pdf",
 ]);
 
 const PREFETCH_FILENAMES = new Set([
