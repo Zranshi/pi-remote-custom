@@ -218,4 +218,13 @@ test("single-child folds are unwrapped: one-call tool groups and one-element out
   const sepSegs = turnProcessSegments(separated, false);
   assert.deepEqual(sepSegs.map((seg) => seg.kind), ["tools", "text", "tools"]);
   assert.equal(turnProcessNeedsFold(sepSegs), true);
+
+  const onlyText = splitTurns([
+    user("u1"),
+    assistant("a1", [thinking("plan"), text("intermediate")]),
+    assistant("a2", [text("done")], { stopReason: "stop" }),
+  ])[0];
+  const textSegs = turnProcessSegments(onlyText, false);
+  assert.deepEqual(textSegs.map((seg) => seg.kind), ["text"]);
+  assert.equal(turnProcessNeedsFold(textSegs), true);
 });

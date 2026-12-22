@@ -262,9 +262,9 @@ export function toolGroupNeedsFold(segment: TurnToolGroupSegment): boolean {
   return segment.info.calls > 1
 }
 
-/** The outer turn fold is only useful when the process has more than one element. */
+/** Unwrap the outer turn fold only when its sole child is a tool group; a lone intermediate text stays folded. */
 export function turnProcessNeedsFold(segments: readonly TurnProcessSegment[]): boolean {
-  return segments.length > 1
+  return !(segments.length === 1 && segments[0].kind === "tools")
 }
 
 export function failedToolCount(blocks: readonly PiBlock[]): number {
