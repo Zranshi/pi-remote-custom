@@ -257,6 +257,16 @@ export function turnProcessSegments(turn: Turn, running: boolean): TurnProcessSe
   return segments
 }
 
+/** A one-call tool group is rendered directly; only multi-call runs need an inner fold. */
+export function toolGroupNeedsFold(segment: TurnToolGroupSegment): boolean {
+  return segment.info.calls > 1
+}
+
+/** The outer turn fold is only useful when the process has more than one element. */
+export function turnProcessNeedsFold(segments: readonly TurnProcessSegment[]): boolean {
+  return segments.length > 1
+}
+
 export function failedToolCount(blocks: readonly PiBlock[]): number {
   let n = 0
   for (const block of blocks) {

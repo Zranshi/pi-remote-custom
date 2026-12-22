@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { finalReportItemOf, foldToolName, foldedProcessItems, persistentItemsAfterFinalReport, persistentItemsBeforeFinalReport, persistentItemsOf, toolGroupInfoOf, turnFoldOf, turnProcessSegments, visibleTextItems } from "../ui/src/components/pi/conversation/turnFold.ts";
+import { finalReportItemOf, foldToolName, foldedProcessItems, persistentItemsAfterFinalReport, persistentItemsBeforeFinalReport, persistentItemsOf, toolGroupInfoOf, toolGroupNeedsFold, turnFoldOf, turnProcessNeedsFold, turnProcessSegments, visibleTextItems } from "../ui/src/components/pi/conversation/turnFold.ts";
 import { splitTurns } from "../ui/src/components/pi/conversation/turns.ts";
 
 const user = (key, text = "hi") => ({ kind: "user", key, text, images: [] });
@@ -185,4 +185,37 @@ test("PiTranscript wires double-layer folds: running inline, settled outer durat
   assert.doesNotMatch(transcript, /<PiTurnFold label=\{label\} detail=/);
   assert.match(lines, /data-pi-part=\{part\}/);
   assert.match(lines, /className="mt-\(--cw-space-1\) ml-1 border-l border-\(--cw-divider\) pl-3"/);
+});
+
+test("single-child folds are unwrapped: one-call tool groups and one-element outer processes", () => {
+  const one = splitTurns([
+    user("u1"),
+    assistant("a1", [tool("t1", "bash")]),
+    assistant("a2", [text("done")], { stopReason: "stop" }),
+  ])[0];
+  const oneSegs = turnProcessSegments(one, false);
+  assert.equal(oneSegs.length, 1);
+  assert.equal(oneSegs[0].kind, "tools");
+  assert.equal(toolGroupNeedsFold(oneSegs[0]), false);
+  assert.equal(turnProcessNeedsFold(oneSegs), false);
+
+  const multi = splitTurns([
+    user("u1"),
+    assistant("a1", [tool("t1", "bash"), tool("t2", "read")]),
+    assistant("a2", [text("done")], { stopReason: "stop" }),
+  ])[0];
+  const multiSegs = turnProcessSegments(multi, false);
+  assert.equal(multiSegs.length, 1);
+  assert.equal(multiSegs[0].kind, "tools");
+  assert.equal(toolGroupNeedsFold(multiSegs[0]), true);
+  assert.equal(turnProcessNeedsFold(multiSegs), false);
+
+  const separated = splitTurns([
+    user("u1"),
+    assistant("a1", [tool("t1", "bash"), text("middle"), tool("t2", "read")]),
+    assistant("a2", [text("done")], { stopReason: "stop" }),
+  ])[0];
+  const sepSegs = turnProcessSegments(separated, false);
+  assert.deepEqual(sepSegs.map((seg) => seg.kind), ["tools", "text", "tools"]);
+  assert.equal(turnProcessNeedsFold(sepSegs), true);
 });

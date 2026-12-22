@@ -56,6 +56,8 @@ import {
   persistentItemsBeforeFinalReport,
   turnFoldOf,
   turnProcessSegments,
+  toolGroupNeedsFold,
+  turnProcessNeedsFold,
   type TurnProcessSegment,
   type TurnToolGroupSegment,
 } from "./turnFold"
@@ -630,8 +632,10 @@ function ProcessSegments({
       {segments.map((segment) =>
         segment.kind === "text" ? (
           <Fragment key={segment.key}>{renderItem(segment.item, { showRetry: false })}</Fragment>
-        ) : (
+        ) : toolGroupNeedsFold(segment) ? (
           <ToolGroupFold key={segment.key} segment={segment} running={running} renderItem={renderItem} />
+        ) : (
+          segment.items.map((item) => <Fragment key={item.key}>{renderItem(item, { showRetry: false })}</Fragment>)
         ),
       )}
     </>
@@ -691,12 +695,18 @@ function FoldedTurnContent({
 
   const timeText = duration != null ? piDuration(duration, { zero: true }) : null
   const label = timeText ? `took ${timeText}` : "completed"
+  const segments = turnProcessSegments(turn, false)
+  const process = <ProcessSegments segments={segments} running={false} renderItem={renderItem} />
 
   return (
     <>
-      <PiTurnFold label={label} running={false} open={expanded} onOpenChange={setExpanded}>
-        {expanded ? <ProcessSegments segments={turnProcessSegments(turn, false)} running={false} renderItem={renderItem} /> : null}
-      </PiTurnFold>
+      {turnProcessNeedsFold(segments) ? (
+        <PiTurnFold label={label} running={false} open={expanded} onOpenChange={setExpanded}>
+          {expanded ? process : null}
+        </PiTurnFold>
+      ) : (
+        process
+      )}
       {subagentRows}
       {persistentBefore}
       {finalReport ? renderItem(finalReport, { replyMeta: finalReplyMeta, showRetry }) : null}
