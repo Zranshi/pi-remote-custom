@@ -38,6 +38,7 @@ const {
   attachRelaySafetyError,
   printRemoteRelayWarning,
   loadConfig,
+  parseEnv,
   agentDirectory,
   defaultAttachFile,
   resolveAttachFile,
@@ -1483,7 +1484,42 @@ function keeperStatePath(environ = process.env) {
 function readLocalRelayConfig(root = ROOT) {
   try {
     const config = JSON.parse(fs.readFileSync(path.join(root, "relay", "config.json"), "utf8").replace(/^\uFEFF/, ""));
-    return config && typeof config === "object" && !Array.isArray(config) ? config : null;
+    if (!config || typeof config !== "object" || Array.isArray(config)) return null;
+    // Local servers started from a service manager often overlay relay/config.json
+    // with an env file (systemd EnvironmentFile / launchd env). Include the same
+    // overrides for readiness proofs and local-mode port/token checks.
+    const envFile = String(process.env.PI_REMOTE_ENV_FILE || "").trim();
+    if (envFile) {
+      try {
+        const vars = parseEnv(fs.readFileSync(envFile, "utf8"));
+        const text = (key, field) => {
+          const value = vars[key];
+          if (value !== undefined && String(value).trim() !== "") config[field] = String(value).trim();
+        };
+        const port = (key, field) => {
+          const value = Number(vars[key]);
+          if (Number.isInteger(value) && value >= 0 && value <= 65535) config[field] = value;
+        };
+        text("PI_REMOTE_LOCAL_HOST", "localHost");
+        port("PI_REMOTE_LOCAL_PORT", "localPort");
+        text("PI_REMOTE_VIEWER_HOST", "viewerHost");
+        port("PI_REMOTE_VIEWER_PORT", "viewerPort");
+        text("PI_REMOTE_LOCAL_TOKEN", "localToken");
+        text("PI_REMOTE_VIEWER_TOKEN", "viewerToken");
+        text("PI_REMOTE_ADMIN_TOKEN", "adminToken");
+        text("PI_REMOTE_RELAY_ACCOUNT", "accountId");
+        text("PI_REMOTE_SERVER_NAME", "serverName");
+        text("PI_REMOTE_DATA_DIR", "dataDir");
+        text("PI_REMOTE_ACCOUNTS_DIR", "accountsDir");
+        if (typeof config.dataDir === "string" && config.dataDir && !path.isAbsolute(config.dataDir)) {
+          config.dataDir = path.resolve(root, config.dataDir);
+        }
+        if (typeof config.accountsDir === "string" && config.accountsDir && !path.isAbsolute(config.accountsDir)) {
+          config.accountsDir = path.resolve(root, config.accountsDir);
+        }
+      } catch {}
+    }
+    return config;
   } catch {
     return null;
   }

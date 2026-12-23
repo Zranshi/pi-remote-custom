@@ -344,7 +344,9 @@ function writePairedEnv(envPath, { keyMode = false } = {}) {
   fs.writeFileSync(envPath, lines.join("\n") + "\n", { mode: 0o600 });
   if (keyMode) {
     const keys = attachKeys.generateDeviceKeys("dev-launchd-1");
-    attachKeys.writeDeviceKeyFile(attachKeys.deviceKeyFilePath(envPath), keys);
+    // Explicit empty env: the test process may inherit PI_REMOTE_DEVICE_KEY_FILE (e.g. inside an attach-launched pi),
+    // which would otherwise point at a real install's key file outside this sandbox.
+    attachKeys.writeDeviceKeyFile(attachKeys.deviceKeyFilePath(envPath, { env: {} }), keys);
   }
 }
 

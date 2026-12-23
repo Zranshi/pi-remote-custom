@@ -102,6 +102,21 @@ test("localModeInfo: loopback + matching port only; remote/mismatch/missing conf
   assert.equal(info.configExists, false);
 });
 
+test("localModeInfo overlays PI_REMOTE_ENV_FILE relay overrides for service-managed relays", (t) => {
+  const root = rootWithConfig(t, { localPort: 7001, viewerPort: 7002, localToken: "file-local", viewerHost: "127.0.0.1" });
+  const envFile = path.join(root, "relay.env");
+  fs.writeFileSync(envFile, "PI_REMOTE_LOCAL_PORT=7101\nPI_REMOTE_VIEWER_PORT=7102\nPI_REMOTE_LOCAL_TOKEN=env-local\nPI_REMOTE_VIEWER_HOST=0.0.0.0\n");
+  const prev = process.env.PI_REMOTE_ENV_FILE;
+  process.env.PI_REMOTE_ENV_FILE = envFile;
+  t.after(() => { if (prev === undefined) delete process.env.PI_REMOTE_ENV_FILE; else process.env.PI_REMOTE_ENV_FILE = prev; });
+  const info = attach.localModeInfo("ws://127.0.0.1:7101", root);
+  assert.equal(info.local, true);
+  assert.equal(info.localPort, 7101);
+  assert.equal(info.viewerPort, 7102);
+  assert.equal(info.config.localToken, "env-local");
+  assert.equal(info.config.viewerHost, "0.0.0.0");
+});
+
 /* ---------------- LocalKeeper (stub relay script) ---------------- */
 
 const STUB_RELAY = `"use strict";
