@@ -4,11 +4,9 @@
  * Timeout coordination: after send, wait for relay command_accepted (ACCEPT_TIMEOUT_MS), then reset timer
  * to relay authoritative timeoutMs + margin so frontend stops guessing each command timeout.
  *
- * Retries and dedupe: each logical request generates a dedupeKey preserved on resend. Relay coalesces in-flight
- * requests by (room, dedupeKey) and replays finished results, so resending inside the same relay process never double-executes.
- *  - No acceptance ack → resend once on the same connection
- *  - Disconnect → park; on reconnect, resend to fetch result if relay boot is unchanged; if boot changed (relay restarted,
- *    dedupe table lost), resend only read-only commands and report "result unknown" for mutating commands
+ * Read-only commands can run again. Automated write retries can only look
+ * up a previous result or join an in-flight command on the same relay.
+ * Without safe lookup, or across a relay restart, surface an unknown result.
  */
 
 import { localizeServerMessage } from "../i18n/serverMessages.ts"
@@ -24,13 +22,18 @@ type Pending = {
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout> | null
   boot: string
+  sent: boolean
+  acceptedUntil: number | null
   sends: number
   retry: boolean
   parked: boolean
+  checkingUnsent?: boolean
   lostMessage: string
   /** Wait deadline for device-level commands: frontend cap before accept; relay timeoutMs + margin after command_accepted */
   deadlineAt: number | null
 }
+
+type RoomTarget = { deviceId: string; accountId: string; clearedAt?: number }
 
 export type CommandChannelOptions = {
   acceptTimeoutMs?: number
@@ -38,11 +41,48 @@ export type CommandChannelOptions = {
   slackMs?: number
   /** Max wait for reconnect after disconnect before failing */
   graceMs?: number
+  /** Optional admin token getter; attached on ADMIN_ONLY_COMMANDS when configured (relay enforces only when requireAdminForCommands is true). */
+  getAdminToken?: () => string | null | undefined
+}
+
+/** Mirrors relay/commands.js ADMIN_ONLY_COMMANDS. */
+export const ADMIN_ONLY_COMMANDS: ReadonlySet<string> = new Set([
+  "settings_set",
+  "upsert_model_provider",
+  "delete_model_provider",
+  "upsert_provider_model",
+  "upsert_provider_models",
+  "delete_provider_model",
+  "upsert_mcp_server",
+  "toggle_mcp_server",
+  "delete_mcp_server",
+  "set_prevent_sleep",
+  "harness_restart",
+  "update_pi",
+  "restart_host",
+  "update_components",
+])
+
+/** The inbound WebSocket limit is on the entire serialized UTF-8 payload.
+ * JSON escaping, CJK text and image bytes all count. */
+const DEFAULT_PAYLOAD_BYTES = 256 * 1024
+const utf8 = new TextEncoder()
+export function payloadLimitMessage(): string {
+  return t("Message too large for this relay. Shorten the text or remove an attachment.")
+}
+
+function roomFrame(id: string, room: string, command: string, args?: Record<string, unknown>, key?: string, target?: RoomTarget | null, adminToken?: string) {
+  return JSON.stringify({
+    type: "command", id, room, command, args: args ?? {}, dedupeKey: key || id,
+    expectedClearedAt: target ? target.clearedAt || 0 : undefined,
+    expectedDeviceId: target?.deviceId, expectedAccountId: target?.accountId,
+    ...(adminToken ? { adminToken } : {}),
+  })
 }
 
 const OPEN = 1
 
-export type CodedError = Error & { code: string; retryable?: boolean; data?: unknown }
+export type CodedError = Error & { code: string; retryable?: boolean; data?: unknown; notForwarded?: boolean }
 
 /** Channel-originated failures also carry codes (DOC/71 §2): missing response or unrecoverable disconnect → result_unknown (may have run); send failure → offline */
 function coded(code: string, message: string, retryable?: unknown): CodedError {
@@ -59,16 +99,27 @@ export function isReadOnlyCommand(command: string): boolean {
 export class CommandChannel {
   private pending = new Map<string, Pending>()
   private seq = 0
+  private maxPayloadBytes = DEFAULT_PAYLOAD_BYTES
+  private supportsLookup = false
   private boot = ""
   private ws: SocketLike | null = null
+  private roomTarget?: (room: string) => RoomTarget | null
   private readonly acceptTimeoutMs: number
   private readonly slackMs: number
   private readonly graceMs: number
+  private readonly getAdminToken?: () => string | null | undefined
 
   constructor(opts: CommandChannelOptions = {}) {
     this.acceptTimeoutMs = opts.acceptTimeoutMs ?? 10000
     this.slackMs = opts.slackMs ?? 5000
     this.graceMs = opts.graceMs ?? 20000
+    this.getAdminToken = opts.getAdminToken
+  }
+
+  private adminTokenOf(command: string): string | undefined {
+    if (!ADMIN_ONLY_COMMANDS.has(command)) return undefined
+    const admin = String(this.getAdminToken?.() ?? "").trim()
+    return admin || undefined
   }
 
   get size(): number {
@@ -76,14 +127,26 @@ export class CommandChannel {
   }
 
   /** Current connection (swapped on new socket; in-flight commands still resend accept only on originating connection) */
-  attach(ws: SocketLike | null): void {
+  attach(ws: SocketLike | null, roomTarget?: (room: string) => RoomTarget | null): void {
     this.ws = ws
+    if (roomTarget) this.roomTarget = roomTarget
+  }
+
+  acceptsFrame(frame: string): boolean {
+    if (frame.length > this.maxPayloadBytes) return false
+    return frame.length * 3 <= this.maxPayloadBytes || utf8.encode(frame).byteLength <= this.maxPayloadBytes
+  }
+
+  /** Check before clearing a draft, starting a session or persisting a queued message. */
+  acceptsMessage(room: string, command: string, message: string, cid: string, images?: readonly unknown[], key?: string): boolean {
+    const args = { message, ...(cid ? { cid } : {}), ...(images ? { images } : {}) }
+    return this.acceptsFrame(roomFrame("c" + (this.seq + 1) + "_000000", room, command, args, key, this.roomTarget?.(room)))
   }
 
   /** Generic command (with dedupeKey, safe to resend). dedupeKey defaults to frame id; outbox replay passes item key */
   command(room: string, command: string, args?: Record<string, unknown>, lostMessage = t("Command did not respond"), dedupeKey?: string): Promise<unknown> {
     const id = this.nextId("c")
-    const frame = JSON.stringify({ type: "command", id, room, command, args: args ?? {}, dedupeKey: dedupeKey || id })
+    const frame = roomFrame(id, room, command, args, dedupeKey, this.roomTarget?.(room), this.adminTokenOf(command))
     return this.start(id, command, frame, true, lostMessage, null)
   }
 
@@ -94,7 +157,8 @@ export class CommandChannel {
    */
   deviceCommand(deviceId: string, command: string, args: Record<string, unknown> | undefined, deadlineMs: number, lostMessage: string): Promise<unknown> {
     const id = this.nextId("c")
-    const frame = JSON.stringify({ type: "command", id, deviceId, command, args: args ?? {}, dedupeKey: id })
+    const adminToken = this.adminTokenOf(command)
+    const frame = JSON.stringify({ type: "command", id, deviceId, command, args: args ?? {}, dedupeKey: id, ...(adminToken ? { adminToken } : {}) })
     return this.start(id, command, frame, false, lostMessage, Date.now() + Math.max(0, deadlineMs))
   }
 
@@ -109,14 +173,15 @@ export class CommandChannel {
     const p = typeof id === "string" ? this.pending.get(id) : undefined
     if (!p) return false
     const ms = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : 60000
-    const want = ms + this.slackMs
-    if (p.deadlineAt) p.deadlineAt = Date.now() + want
+    // A repeated acceptance confirms the same work, not a fresh timeout.
+    p.acceptedUntil ??= Date.now() + ms + this.slackMs
+    const want = Math.max(0, p.acceptedUntil - Date.now())
     this.arm(p, want, () => this.fail(p, coded("result_unknown", p.lostMessage)))
     return true
   }
 
   /** Handle ack; return whether it belonged to this channel. v4 failures always carry code (legacy relay may omit it, empty string) */
-  ack(msg: { id?: unknown; ok?: unknown; data?: unknown; error?: unknown; code?: unknown; retryable?: unknown }): boolean {
+  ack(msg: { id?: unknown; ok?: unknown; data?: unknown; error?: unknown; code?: unknown; retryable?: unknown; dedup?: unknown; notForwarded?: unknown }): boolean {
     const p = typeof msg.id === "string" ? this.pending.get(msg.id) : undefined
     if (!p) return false
     this.clear(p)
@@ -125,6 +190,15 @@ export class CommandChannel {
     else {
       const rawError = String(msg.error || t("Failed"))
       const error = coded(typeof msg.code === "string" ? msg.code : "", localizeServerMessage(rawError), msg.retryable)
+      if (msg.notForwarded === true) {
+        // An accepted command, ordinary failure or unsolicited hint can
+        // never authorize a second attempt at a write.
+        if (!p.checkingUnsent || p.acceptedUntil !== null || msg.dedup !== true || msg.code !== "offline") {
+          p.reject(coded("result_unknown", p.lostMessage))
+          return true
+        }
+        error.notForwarded = true
+      }
       ;(error as Error & { rawMessage?: string }).rawMessage = rawError
       // Keep the ack's structured detail on the rejection: the code alone
       // cannot always say WHY a command was refused (an encrypted room and
@@ -158,13 +232,18 @@ export class CommandChannel {
         this.fail(p, coded("offline", t("Connection disconnected")))
         continue
       }
+      if (p.parked) continue
       p.parked = true
-      this.arm(p, this.graceMs, () => this.fail(p, coded("result_unknown", t("Connection disconnected; command result unknown"))))
+      const remaining = p.acceptedUntil == null ? this.graceMs : Math.min(this.graceMs, Math.max(0, p.acceptedUntil - Date.now()))
+      this.arm(p, remaining, () => this.fail(p, coded("result_unknown", t("Connection disconnected; command result unknown"))))
     }
   }
 
   /** Re-auth succeeded (boot = relay process instance id) */
-  connected(boot: string): void {
+  connected(boot: string, supportsLookup = false, maxPayloadBytes?: unknown): void {
+    this.maxPayloadBytes = typeof maxPayloadBytes === "number" && Number.isSafeInteger(maxPayloadBytes) && maxPayloadBytes > 0
+      ? maxPayloadBytes : DEFAULT_PAYLOAD_BYTES
+    this.supportsLookup = supportsLookup
     const previous = this.boot
     this.boot = boot || ""
     for (const p of [...this.pending.values()]) {
@@ -192,7 +271,7 @@ export class CommandChannel {
 
   private start(id: string, command: string, frame: string, retry: boolean, lostMessage: string, deadlineAt: number | null): Promise<unknown> {
     return new Promise<unknown>((resolve, reject) => {
-      const p: Pending = { id, command, frame, resolve, reject, timer: null, boot: this.boot, sends: 0, retry, parked: false, lostMessage, deadlineAt }
+      const p: Pending = { id, command, frame, resolve, reject, timer: null, boot: this.boot, sent: false, acceptedUntil: null, sends: 0, retry, parked: false, lostMessage, deadlineAt }
       this.pending.set(id, p)
       this.transmit(p)
     })
@@ -200,19 +279,40 @@ export class CommandChannel {
 
   private transmit(p: Pending): void {
     const ws = this.ws
-    if (!ws || ws.readyState !== OPEN) {
-      this.fail(p, coded("offline", t("Connection unavailable")))
+    const lookup = p.sent && !isReadOnlyCommand(p.command)
+    if (lookup && !this.supportsLookup) {
+      this.fail(p, coded("result_unknown", p.lostMessage))
       return
     }
+    const remaining = p.acceptedUntil == null ? Infinity : p.acceptedUntil - Date.now()
+    if (remaining <= 0) {
+      this.fail(p, coded("result_unknown", p.lostMessage))
+      return
+    }
+    // A local failure during a second attempt says nothing about the first.
+    // Reporting offline here used to put an already submitted message back in the outbox.
+    const unsent = (reason: string) => lookup ? coded("result_unknown", p.lostMessage) : coded("offline", reason)
+    if (!ws || ws.readyState !== OPEN) {
+      this.fail(p, unsent(t("Connection unavailable")))
+      return
+    }
+    p.checkingUnsent = lookup && p.parked && p.acceptedUntil === null &&
+      (p.command === "prompt" || p.command === "steer" || p.command === "follow_up")
     p.parked = false
     p.sends += 1
     try {
-      ws.send(p.frame)
+      const frame = lookup ? JSON.stringify({ ...JSON.parse(p.frame), lookupOnly: true, checkUnsent: p.checkingUnsent || undefined }) : p.frame
+      if (!this.acceptsFrame(frame)) {
+        this.fail(p, lookup ? coded("result_unknown", p.lostMessage) : coded("payload_too_large", payloadLimitMessage(), false))
+        return
+      }
+      ws.send(frame)
+      p.sent = true
     } catch {
-      this.fail(p, coded("offline", t("Send failed")))
+      this.fail(p, unsent(t("Send failed")))
       return
     }
-    const initial = p.deadlineAt ? Math.max(0, p.deadlineAt - Date.now()) : this.acceptTimeoutMs
+    const initial = Math.min(remaining, p.deadlineAt != null ? Math.max(0, p.deadlineAt - Date.now()) : this.acceptTimeoutMs)
     this.arm(p, initial, () => {
       if (p.retry && p.sends < 2 && this.ws === ws && ws.readyState === OPEN) this.transmit(p)
       else this.fail(p, coded("result_unknown", p.lostMessage))

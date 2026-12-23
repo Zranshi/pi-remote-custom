@@ -1,14 +1,16 @@
-import { useId } from "react"
+import { useId, type ReactNode } from "react"
 import { Camera, ClipboardPaste, Server, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { PiSpinner } from "@/components/pi/shared/PiSpinner"
 import { PiMark, usePiStatic } from "@/components/pi/shared"
 import { hapticImpact, hapticSelection } from "@/platform/haptics"
+import { addressKey } from "@/relay/loginForm"
 import type { RelayServerProfile } from "@/relay/relayEndpoint"
 import { APrimaryButton, ATokenInput } from "./parts"
 import { t, tpl } from "../../../i18n/index.ts"
 
 export interface PiLoginCardProps {
+  modePicker?: ReactNode
   variant: "desktop" | "phone"
   /** Relay URL (footnote) */
   relayHost: string
@@ -52,6 +54,7 @@ const DEFAULT_ERROR = t("Incorrect token. The token saved in this browser has be
  */
 export function PiLoginCard({
   variant,
+  modePicker,
   relayHost,
   state = "empty",
   value = "",
@@ -79,7 +82,8 @@ export function PiLoginCard({
   const serverErrorId = useId()
   const phone = variant === "phone"
   const scale = phone ? "lg" : "field"
-  const serverReady = !serverEditable || serverValue.trim().length > 0
+  const endpoint = serverEditable ? addressKey(serverValue) : ""
+  const serverReady = !serverEditable || !!endpoint
   const ready = value.trim().length > 0 && serverReady
   const connecting = state === "connecting"
   const error = state === "error" ? (errorText ?? DEFAULT_ERROR) : null
@@ -122,6 +126,8 @@ export function PiLoginCard({
         </div>
       </div>
 
+      {live && modePicker}
+
       {live && serverEditable && (
         <div className="mt-6 flex flex-col gap-2.5" data-cw-id="pi-login-server-section">
           <div className="flex items-center justify-between">
@@ -130,7 +136,7 @@ export function PiLoginCard({
           {hasSaved && (
             <div className="pi-edge-fade-x flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-cw-id="pi-login-saved-servers">
               {savedServers.map((srv) => {
-                const active = srv.host === relayHost || srv.url === serverValue.trim()
+                const active = srv.url === endpoint
                 return (
                   <div
                     key={srv.id}
@@ -177,6 +183,7 @@ export function PiLoginCard({
                 data-cw-id="pi-login-server-input"
                 type="text"
                 inputMode="url"
+                autoComplete="off"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -194,13 +201,8 @@ export function PiLoginCard({
                 )}
               />
               {(() => {
-                const v = serverValue.trim().toLowerCase()
-                if (!v) return null
-                const proto = v.startsWith("wss://") || v.startsWith("https://")
-                  ? "TLS"
-                  : v.startsWith("ws://") || v.startsWith("http://") || /^(?:\d{1,3}\.){3}\d{1,3}|localhost|\.local\b/.test(v)
-                    ? "LAN"
-                    : "TLS"
+                if (!endpoint) return null
+                const proto = endpoint.startsWith("wss:") ? "TLS" : "WS"
                 return (
                   <span
                     aria-hidden

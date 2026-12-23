@@ -13,6 +13,7 @@ import android.media.audiofx.NoiseSuppressor;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.LocaleList;
 import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
@@ -31,6 +32,9 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Native Android speech & audio capture plugin (`PiSpeech`):
@@ -55,6 +59,7 @@ public class PiSpeechPlugin extends Plugin {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     @Nullable private SpeechRecognizer recognizer = null;
+    @Nullable private Runnable pendingStopTimeout = null;
     private int sessionToken = 0;
     private long lastLevelEmitMs = 0L;
     private boolean active = false;
@@ -68,14 +73,18 @@ public class PiSpeechPlugin extends Plugin {
     @Nullable private Thread recordThread = null;
     @Nullable private ByteArrayOutputStream pcmBuffer = null;
     private long recordStartedAtMs = 0L;
-    private long recordMaxDurationMs = DEFAULT_MAX_RECORDING_MS;
 
     @PluginMethod
     public void isAvailable(PluginCall call) {
         JSObject ret = new JSObject();
         Context ctx = getContext();
+        boolean hasMicHardware = ctx != null
+            && (ctx.getPackageManager() == null || ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE));
+        int minBuf = hasMicHardware
+            ? AudioRecord.getMinBufferSize(WAV_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            : AudioRecord.ERROR_BAD_VALUE;
         ret.put("available", isAnyRecognizerAvailable(ctx));
-        ret.put("wavRecorder", true);
+        ret.put("wavRecorder", hasMicHardware && minBuf > 0);
         call.resolve(ret);
     }
 
@@ -90,7 +99,7 @@ public class PiSpeechPlugin extends Plugin {
             return;
         }
         if (hasMicPermission(ctx)) {
-            String lang = call.getString("lang", "zh-CN");
+            String lang = resolveLanguageTag(call.getString("lang"));
             mainHandler.post(() -> beginRecognition(lang, call));
             return;
         }
@@ -108,7 +117,7 @@ public class PiSpeechPlugin extends Plugin {
             call.resolve(ret);
             return;
         }
-        String lang = call.getString("lang", "zh-CN");
+        String lang = resolveLanguageTag(call.getString("lang"));
         mainHandler.post(() -> beginRecognition(lang, call));
     }
 
@@ -116,18 +125,25 @@ public class PiSpeechPlugin extends Plugin {
     public void stop(PluginCall call) {
         mainHandler.post(() -> {
             final int activeToken = sessionToken;
+            if (pendingStopTimeout != null) {
+                mainHandler.removeCallbacks(pendingStopTimeout);
+                pendingStopTimeout = null;
+            }
             if (recognizer != null && active) {
                 try {
                     recognizer.stopListening();
                 } catch (Throwable ignored) {
                     /* ignore */
                 }
-                mainHandler.postDelayed(() -> {
+                Runnable timeout = () -> {
+                    pendingStopTimeout = null;
                     if (sessionToken == activeToken && active) {
                         sessionToken += 1;
                         teardownOnMain(true);
                     }
-                }, STOP_SAFETY_TIMEOUT_MS);
+                };
+                pendingStopTimeout = timeout;
+                mainHandler.postDelayed(timeout, STOP_SAFETY_TIMEOUT_MS);
             } else {
                 teardownOnMain(false);
             }
@@ -178,10 +194,12 @@ public class PiSpeechPlugin extends Plugin {
         final ByteArrayOutputStream capturedPcm;
         final long startedAt;
         final boolean wasRecording;
+        final int stopToken;
         synchronized (recordLock) {
             wasRecording = recording;
             recording = false;
             recordToken += 1;
+            stopToken = recordToken;
             workerToJoin = recordThread;
             recordThread = null;
             capturedPcm = pcmBuffer;
@@ -198,7 +216,7 @@ public class PiSpeechPlugin extends Plugin {
             }
         }
         if (!wasRecording) {
-            releaseAudioHardware();
+            releaseAudioHardwareForToken(stopToken);
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("tooShort", true);
@@ -214,7 +232,7 @@ public class PiSpeechPlugin extends Plugin {
                     Thread.currentThread().interrupt();
                 }
             }
-            releaseAudioHardware();
+            releaseAudioHardwareForToken(stopToken);
             long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
             byte[] pcm = capturedPcm != null ? capturedPcm.toByteArray() : new byte[0];
             JSObject ret = new JSObject();
@@ -241,8 +259,24 @@ public class PiSpeechPlugin extends Plugin {
 
     @SuppressLint("MissingPermission")
     private void beginWavRecording(PluginCall call) {
-        // Ensure no system SpeechRecognizer or previous recording holds the microphone.
-        mainHandler.post(() -> teardownOnMain(false));
+        // Synchronously release any active SpeechRecognizer before acquiring AudioRecord.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            teardownOnMain(false);
+        } else {
+            CountDownLatch latch = new CountDownLatch(1);
+            mainHandler.post(() -> {
+                try {
+                    teardownOnMain(false);
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(400L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
         stopWavRecordingInternal(true);
 
         Context ctx = getContext();
@@ -321,7 +355,6 @@ public class PiSpeechPlugin extends Plugin {
             echoCanceler = aec;
             pcmBuffer = out;
             recordStartedAtMs = startedAt;
-            recordMaxDurationMs = clampedMaxMs;
             recording = true;
         }
 
@@ -375,19 +408,21 @@ public class PiSpeechPlugin extends Plugin {
             }
             if (autoStopped) {
                 boolean emitNow = false;
+                int autoStopToken = -1;
                 byte[] pcm = new byte[0];
                 synchronized (recordLock) {
                     if (recording && recordToken == activeToken) {
                         recording = false;
                         recordToken += 1;
+                        autoStopToken = recordToken;
                         recordThread = null;
                         pcm = out.toByteArray();
                         pcmBuffer = null;
                         emitNow = true;
                     }
                 }
-                releaseAudioHardware();
                 if (emitNow) {
+                    releaseAudioHardwareForToken(autoStopToken);
                     long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
                     JSObject ev = new JSObject();
                     ev.put("ok", true);
@@ -478,6 +513,36 @@ public class PiSpeechPlugin extends Plugin {
         releaseAudioHardware();
     }
 
+    private void releaseAudioHardwareForToken(int expectedToken) {
+        AudioRecord rec;
+        NoiseSuppressor ns;
+        AcousticEchoCanceler aec;
+        synchronized (recordLock) {
+            if (recordToken != expectedToken) return;
+            rec = audioRecord;
+            ns = noiseSuppressor;
+            aec = echoCanceler;
+            audioRecord = null;
+            noiseSuppressor = null;
+            echoCanceler = null;
+        }
+        releaseEffects(ns, aec);
+        if (rec != null) {
+            try {
+                if (rec.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                    rec.stop();
+                }
+            } catch (Throwable ignored) {
+                /* ignore */
+            }
+            try {
+                rec.release();
+            } catch (Throwable ignored) {
+                /* ignore */
+            }
+        }
+    }
+
     private void releaseAudioHardware() {
         AudioRecord rec;
         NoiseSuppressor ns;
@@ -563,10 +628,15 @@ public class PiSpeechPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         stopWavRecordingInternal(true);
-        mainHandler.post(() -> {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             sessionToken += 1;
             teardownOnMain(false);
-        });
+        } else {
+            mainHandler.post(() -> {
+                sessionToken += 1;
+                teardownOnMain(false);
+            });
+        }
         super.handleOnDestroy();
     }
 
@@ -577,6 +647,13 @@ public class PiSpeechPlugin extends Plugin {
         lastLevelEmitMs = 0L;
 
         Context ctx = getContext();
+        if (ctx == null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("error", "service-not-allowed");
+            call.resolve(ret);
+            return;
+        }
         SpeechRecognizer nextRecognizer = createBestRecognizer(ctx);
         if (nextRecognizer == null) {
             JSObject ret = new JSObject();
@@ -586,7 +663,7 @@ public class PiSpeechPlugin extends Plugin {
             return;
         }
 
-        String locale = (rawLang == null || rawLang.trim().isEmpty()) ? "zh-CN" : rawLang.trim();
+        String locale = resolveLanguageTag(rawLang);
         recognizer = nextRecognizer;
         active = true;
 
@@ -691,6 +768,10 @@ public class PiSpeechPlugin extends Plugin {
 
     private void teardownOnMain(boolean emitEnd) {
         active = false;
+        if (pendingStopTimeout != null) {
+            mainHandler.removeCallbacks(pendingStopTimeout);
+            pendingStopTimeout = null;
+        }
         if (recognizer != null) {
             try {
                 recognizer.cancel();
@@ -709,7 +790,56 @@ public class PiSpeechPlugin extends Plugin {
         }
     }
 
-    private static boolean hasMicPermission(Context ctx) {
+    static String resolveLanguageTag(@Nullable String rawLang) {
+        if (rawLang != null) {
+            String trimmed = rawLang.trim();
+            if (!trimmed.isEmpty()) {
+                return trimmed;
+            }
+        }
+        return defaultLocaleTag();
+    }
+
+    @Nullable
+    static String matchLocaleTag(@Nullable Locale locale) {
+        if (locale == null) return null;
+        String lang = locale.getLanguage();
+        if (lang == null || lang.isEmpty()) return null;
+        String lower = lang.toLowerCase(Locale.ROOT);
+        int sep = -1;
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (c == '-' || c == '_') {
+                sep = i;
+                break;
+            }
+        }
+        String primary = sep >= 0 ? lower.substring(0, sep) : lower;
+        if (primary.equals("zh")) return "zh-CN";
+        if (primary.equals("ja")) return "ja-JP";
+        if (primary.equals("ko")) return "ko-KR";
+        if (primary.equals("es")) return "es-ES";
+        if (primary.equals("fr")) return "fr-FR";
+        if (primary.equals("en")) return "en-US";
+        return null;
+    }
+
+    static String defaultLocaleTag() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            LocaleList list = LocaleList.getDefault();
+            if (list != null) {
+                for (int i = 0; i < list.size(); i++) {
+                    String matched = matchLocaleTag(list.get(i));
+                    if (matched != null) return matched;
+                }
+            }
+        }
+        String matched = matchLocaleTag(Locale.getDefault());
+        return matched != null ? matched : "en-US";
+    }
+
+    private static boolean hasMicPermission(@Nullable Context ctx) {
+        if (ctx == null) return false;
         return ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
             == PackageManager.PERMISSION_GRANTED;
     }
@@ -723,7 +853,8 @@ public class PiSpeechPlugin extends Plugin {
         }
     }
 
-    private static boolean isAnyRecognizerAvailable(Context ctx) {
+    private static boolean isAnyRecognizerAvailable(@Nullable Context ctx) {
+        if (ctx == null) return false;
         if (hasSelectedRecognitionService(ctx)) {
             try {
                 if (SpeechRecognizer.isRecognitionAvailable(ctx)) return true;
@@ -742,7 +873,8 @@ public class PiSpeechPlugin extends Plugin {
     }
 
     @Nullable
-    private static SpeechRecognizer createBestRecognizer(Context ctx) {
+    private static SpeechRecognizer createBestRecognizer(@Nullable Context ctx) {
+        if (ctx == null) return null;
         if (hasSelectedRecognitionService(ctx)) {
             try {
                 if (SpeechRecognizer.isRecognitionAvailable(ctx)) {

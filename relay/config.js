@@ -2,6 +2,8 @@
 /** Relay config: defaults, config.json, and environment variables */
 const fs = require("node:fs");
 const path = require("node:path");
+const { validateAccess, ACCESS_FILE } = require("./access");
+const { pickTailscaleIp } = require("./tailscale");
 const { DEFAULT_ACCOUNT } = require("./index");
 const PROTOCOL = require("./protocol.json");
 const { sanitizeNotifyEvents } = require("./notify");
@@ -20,6 +22,10 @@ const LOG_DIR = path.join(ROOT, "logs");
 const MIN_TOKEN_LENGTH = 16;
 
 const DEFAULT_CONFIG = {
+  // Server-only deployment mode: "direct" (default, backward-compatible LAN/cloud access) or "tailscale"
+  // (private Tailscale Serve preset: defaults localHost/viewerHost to 127.0.0.1 and allowLegacyLocal to false
+  // unless explicitly overridden in config.json or environment variables).
+  deploymentMode: "direct",
   localPort: 7001,
   viewerPort: 7002,
   // Listen addresses: local defaults to loopback (extension/attach connect locally or via tunnel);
@@ -31,9 +37,34 @@ const DEFAULT_CONFIG = {
   // PI_REMOTE_LOCAL_TOKEN / PI_REMOTE_VIEWER_TOKEN (> relay/config.json > default; config.json is gitignored).
   localToken: "",
   viewerToken: "",
-  // Admin token: required separately for creating pairing codes and revoking devices. It is not an alias
-  // of viewerToken; when unset (or shorter than MIN_TOKEN_LENGTH), admin operations are disabled while normal viewing/messaging works.
+  // Admin token: optional for daily personal use; required for creating pairing codes, revoking devices,
+  // and managing viewer identity keys. Distinct from viewerToken. When unset (or shorter than MIN_TOKEN_LENGTH),
+  // those identity-management actions stay disabled while normal viewing/messaging works.
   adminToken: "",
+  // Optional server-only privilege separation (default false in personal mode for convenience).
+  // Set true to require adminToken / adminSig for host-mutating commands (settings_set, model/MCP writes,
+  // set_prevent_sleep, harness_restart, update_pi, restart_host, update_components) or STT config/test writes.
+  requireAdminForCommands: false,
+  requireAdminForStt: false,
+  // Optional server-only remote execution switches (default true in personal mode for convenience).
+  // Set false (or PI_REMOTE_ALLOW_BASH=0 / PI_REMOTE_ALLOW_SHELL=0 / PI_REMOTE_DISABLE_SHELL=1) to block centrally at the relay.
+  allowRemoteBash: true,
+  allowRemoteShell: true,
+  // Optional LAN & IPv6 policy (server-only; frontends cannot override):
+  //   lanPolicy: "" (legacy: honor personalAccess if present, else viewerHost), "off" (loopback only),
+  //              "pinned" (single IPv4 via personalAccess), or "private-subnet" (survives DHCP/Wi-Fi changes
+  //              by filtering accepted sockets to loopback, RFC1918, Tailscale, and optional same-/64 IPv6).
+  //   allowLanLocal: false (default). Set true to permit private-subnet hosts to reach device port 7001.
+  //   allowIpv6Lan: false (default). Set true to opt into same-/64 IPv6 LAN candidates & source filtering.
+  lanPolicy: "",
+  allowLanLocal: false,
+  allowIpv6Lan: false,
+  // HTTP response security headers (X-Content-Type-Options, X-Frame-Options, Referrer-Policy, CSP).
+  // cspConnectSrc (optional) replaces the default connect-src allowlist to strictly restrict outbound origins;
+  // cspExtraConnectSrc appends extra connect-src entries (e.g. a custom proxy or private domain).
+  securityHeaders: true,
+  cspConnectSrc: null,
+  cspExtraConnectSrc: [],
   maxPayloadBytes: 256 * 1024,
   localMaxPayloadBytes: 16 * 1024 * 1024, // Higher limit on local: full snapshots / large command_result frames can reach several MB; drops trigger reconnect storms
   ratePerSec: 20,
@@ -50,6 +81,8 @@ const DEFAULT_CONFIG = {
   dataDir: path.join(ROOT, "data", "rooms"),
   cacheSize: 500,        // Per-room hot cache entry cap (excess resides on disk and loads on demand for snapshots)
   cacheMaxBytes: 16 * 1024 * 1024, // Per-room hot cache byte cap (large tool outputs must not exhaust memory)
+  cacheTotalMaxBytes: 96 * 1024 * 1024, // Soft aggregate target. Never discard the only copy to satisfy this.
+  snapshotCacheMaxBytes: 32 * 1024 * 1024, // Aggregate limit for disposable serialized responses
   maxSnapshotRecords: 10000, // Snapshot safety valve: max records delivered per room
   maxSnapshotBytes: 24 * 1024 * 1024, // Snapshot safety valve: max bytes delivered per room (must remain digestible on mobile)
   // Initial full snapshot window: deliver only the most recent N user turns (0 disables the window and sends the whole stored snapshot).
@@ -124,6 +157,9 @@ const DEFAULT_CONFIG = {
  * and out-of-range values fall back to defaults with a warning, since they drive rate limiting,
  * backpressure, and cleanup logic where NaN would silently disable limits or eviction.
  */
+// Node maps oversized timer delays to one millisecond. Leave room for
+// the pair-expiry grace and the second command reconciliation window.
+const MAX_TIMER_MS = 0x7fffffff;
 const NUMERIC_CONFIG_FIELDS = {
   localPort: { min: 1, max: 65535 },
   viewerPort: { min: 1, max: 65535 },
@@ -137,23 +173,25 @@ const NUMERIC_CONFIG_FIELDS = {
   viewerAuthLockMs: { min: 1 },
   maxUnauthenticatedViewers: { min: 1 },
   cacheSize: { min: 1 },
+  cacheTotalMaxBytes: { min: 0 },
+  snapshotCacheMaxBytes: { min: 0 },
   cacheMaxBytes: { min: 1 },
   maxSnapshotRecords: { min: 1 },
   maxSnapshotBytes: { min: 1 },
   snapshotRecentTurns: { min: 0 },
-  flushIntervalMs: { min: 1 },
+  flushIntervalMs: { min: 1, max: MAX_TIMER_MS },
   retentionDays: { min: 1 },
   persistMaxRoomBytes: { min: 0 },
   viewerLagBytes: { min: 1 },
   viewerMaxBufferBytes: { min: 1 },
   roomIdleEvictMs: { min: 1 },
   storeIdleEvictMs: { min: 1 },
-  snapshotCacheTtlMs: { min: 1 },
+  snapshotCacheTtlMs: { min: 1, max: MAX_TIMER_MS },
   dedupeTtlMs: { min: 1 },
   maxSessionsListed: { min: 1 },
-  harnessStartTimeoutMs: { min: 1 },
-  resendSnapshotWaitMs: { min: 1 },
-  pairCodeTtlMs: { min: 1 },
+  harnessStartTimeoutMs: { min: 1, max: Math.floor(MAX_TIMER_MS / 2) },
+  resendSnapshotWaitMs: { min: 1, max: MAX_TIMER_MS },
+  pairCodeTtlMs: { min: 1, max: MAX_TIMER_MS - 30000 },
   cryptoOrphanDays: { min: 1 },
 };
 
@@ -167,17 +205,21 @@ function validConfigInt(value, { min, max }) {
  * numeric tokens silently look unset, object paths crash startup).
  */
 const STRING_CONFIG_FIELDS = [
-  "localHost", "viewerHost", "dataDir", "accountsDir", "accountId", "serverName", "publicUrl",
+  "deploymentMode", "lanPolicy", "localHost", "viewerHost", "dataDir", "accountsDir", "accountId", "serverName", "publicUrl",
   "localToken", "viewerToken", "adminToken", "notifyWebhookUrl", "webRoot",
 ];
 /**
  * Boolean-only fields in config.json. Notably, the string `"false"` is truthy and would silently enable
  * quiet mode or transcript persistence (audit relay mid-12).
  */
-const BOOLEAN_CONFIG_FIELDS = ["quiet", "persistTranscripts", "allowLegacyLocal", "perMessageDeflate", "exitOnListenError"];
+const BOOLEAN_CONFIG_FIELDS = [
+  "quiet", "persistTranscripts", "allowLegacyLocal", "perMessageDeflate", "exitOnListenError",
+  "requireAdminForCommands", "requireAdminForStt", "allowRemoteBash", "allowRemoteShell",
+  "allowLanLocal", "allowIpv6Lan", "securityHeaders",
+];
 
 function describeValue(value) {
-  if (typeof value === "number") return String(value);
+  if (typeof value === "number") return "number";
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
   return typeof value === "string" ? "string" : typeof value;
@@ -197,6 +239,26 @@ function sanitizeTypedConfig(fileConfig, defaults = DEFAULT_CONFIG, warn = conso
     if (typeof fileConfig[key] === "boolean") continue;
     warn(`[relay] invalid config.json field ${key} (expected boolean true/false, got ${describeValue(fileConfig[key])}); reverted to default ${defaults[key]}.`);
     fileConfig[key] = defaults[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(fileConfig, "cspConnectSrc")) {
+    const raw = fileConfig.cspConnectSrc;
+    if (raw === null) {
+      fileConfig.cspConnectSrc = null;
+    } else if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
+      warn(`[relay] invalid config.json field cspConnectSrc (expected string array or null, got ${describeValue(raw)}); reverted to null.`);
+      fileConfig.cspConnectSrc = null;
+    } else {
+      fileConfig.cspConnectSrc = raw.map((item) => item.trim()).filter(Boolean);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(fileConfig, "cspExtraConnectSrc")) {
+    const raw = fileConfig.cspExtraConnectSrc;
+    if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
+      warn(`[relay] invalid config.json field cspExtraConnectSrc (expected string array, got ${describeValue(raw)}); reverted to [].`);
+      fileConfig.cspExtraConnectSrc = [...defaults.cspExtraConnectSrc];
+    } else {
+      fileConfig.cspExtraConnectSrc = raw.map((item) => item.trim()).filter(Boolean);
+    }
   }
   if (Object.prototype.hasOwnProperty.call(fileConfig, "notifyEvents")) {
     const raw = fileConfig.notifyEvents;
@@ -248,8 +310,17 @@ function warnAdminTokenSeparation(config) {
   return true;
 }
 
+function parseBoolEnv(raw, fallback) {
+  if (raw == null || String(raw).trim() === "") return fallback;
+  const text = String(raw).trim();
+  if (/^(1|true|on|yes)$/i.test(text)) return true;
+  if (/^(0|false|off|no)$/i.test(text)) return false;
+  return fallback;
+}
+
 function loadConfig(configPath = path.join(__dirname, "config.json")) {
-  const config = { ...DEFAULT_CONFIG };
+  const config = { ...DEFAULT_CONFIG, cspExtraConnectSrc: [...DEFAULT_CONFIG.cspExtraConnectSrc], notifyEvents: { ...DEFAULT_CONFIG.notifyEvents } };
+  let fileKeys = new Set();
   if (fs.existsSync(configPath)) {
     let text;
     try {
@@ -259,18 +330,37 @@ function loadConfig(configPath = path.join(__dirname, "config.json")) {
     }
     let fileConfig;
     try {
-      fileConfig = JSON.parse(text);
-    } catch (parseError) {
+      fileConfig = JSON.parse(text.replace(/^\uFEFF/, ""));
+    } catch {
       // Never start silently on defaults when config.json is corrupted (looks like lost data/settings
       // and keeps writing to the default dataDir; audit relay mid-13). Throw so main logs and exits.
-      throw new Error(`failed to parse config.json (${configPath}): ${parseError.message}`);
+      throw new Error(`failed to parse config.json (${configPath}): invalid JSON. Check syntax and restore a known-good copy if needed.`);
     }
     if (!fileConfig || typeof fileConfig !== "object" || Array.isArray(fileConfig)) {
       throw new Error(`config.json must be a JSON object (${configPath})`);
     }
     sanitizeNumericConfig(fileConfig);
     sanitizeTypedConfig(fileConfig);
+    fileKeys = new Set(Object.keys(fileConfig));
     Object.assign(config, fileConfig);
+  }
+  const modeEnv = process.env.PI_REMOTE_MODE;
+  if (modeEnv != null && String(modeEnv).trim() !== "") config.deploymentMode = String(modeEnv).trim().toLowerCase();
+  else config.deploymentMode = typeof config.deploymentMode === "string" ? config.deploymentMode.trim().toLowerCase() : "direct";
+  if (config.deploymentMode !== "direct" && config.deploymentMode !== "tailscale") {
+    console.warn(`[config] invalid deploymentMode value (expected "direct" or "tailscale"): falling back to "direct"`);
+    config.deploymentMode = "direct";
+  }
+  // Tailscale preset: default listeners to loopback and require paired device tokens/keys unless explicitly overridden.
+  // Empty strings in config.json are treated as unset so tailscale mode never accidentally binds all interfaces.
+  if (config.deploymentMode === "tailscale") {
+    const hasExplicitLocal = fileKeys.has("localHost") && typeof config.localHost === "string" && config.localHost.trim() !== "";
+    const hasExplicitViewer = fileKeys.has("viewerHost") && typeof config.viewerHost === "string" && config.viewerHost.trim() !== "";
+    if (!hasExplicitLocal && !process.env.PI_REMOTE_LOCAL_HOST) config.localHost = "127.0.0.1";
+    if (!hasExplicitViewer && !process.env.PI_REMOTE_VIEWER_HOST) config.viewerHost = "127.0.0.1";
+    if (!fileKeys.has("allowLegacyLocal") && (process.env.PI_REMOTE_ALLOW_LEGACY_LOCAL == null || process.env.PI_REMOTE_ALLOW_LEGACY_LOCAL === "")) {
+      config.allowLegacyLocal = false;
+    }
   }
   config.localPort = clampPort(process.env.PI_REMOTE_LOCAL_PORT, config.localPort);
   config.viewerPort = clampPort(process.env.PI_REMOTE_VIEWER_PORT, config.viewerPort);
@@ -292,6 +382,15 @@ function loadConfig(configPath = path.join(__dirname, "config.json")) {
   }
   if (process.env.PI_REMOTE_LOCAL_HOST) config.localHost = String(process.env.PI_REMOTE_LOCAL_HOST).trim();
   if (process.env.PI_REMOTE_VIEWER_HOST) config.viewerHost = String(process.env.PI_REMOTE_VIEWER_HOST).trim();
+  for (const [hostKey, envName] of [["localHost", "PI_REMOTE_LOCAL_HOST"], ["viewerHost", "PI_REMOTE_VIEWER_HOST"]]) {
+    if (String(config[hostKey] || "").trim().toLowerCase() === "tailscale") {
+      const tsIp = pickTailscaleIp();
+      if (!tsIp) {
+        throw new Error(`${hostKey} is set to "tailscale", but no Tailscale IPv4 address (100.64.0.0/10) was detected on this machine. Start Tailscale or set ${envName} explicitly.`);
+      }
+      config[hostKey] = tsIp;
+    }
+  }
   if (process.env.PI_REMOTE_DATA_DIR) config.dataDir = process.env.PI_REMOTE_DATA_DIR;
   config.dataDir = path.isAbsolute(config.dataDir || "") ? config.dataDir : path.join(ROOT, config.dataDir || "data/rooms");
   if (process.env.PI_REMOTE_ACCOUNTS_DIR) config.accountsDir = process.env.PI_REMOTE_ACCOUNTS_DIR;
@@ -311,19 +410,56 @@ function loadConfig(configPath = path.join(__dirname, "config.json")) {
   if (persistEnv != null && persistEnv !== "") config.persistTranscripts = persistEnv === "1" || /^true$/i.test(persistEnv);
   else config.persistTranscripts = !!config.persistTranscripts;
   const legacyEnv = process.env.PI_REMOTE_ALLOW_LEGACY_LOCAL;
-  if (legacyEnv != null && legacyEnv !== "") config.allowLegacyLocal = !(legacyEnv === "0" || /^false$/i.test(legacyEnv));
+  if (legacyEnv != null && legacyEnv !== "") config.allowLegacyLocal = parseBoolEnv(legacyEnv, config.allowLegacyLocal);
   else config.allowLegacyLocal = config.allowLegacyLocal !== false;
+  config.requireAdminForCommands = parseBoolEnv(process.env.PI_REMOTE_REQUIRE_ADMIN_FOR_COMMANDS, config.requireAdminForCommands === true);
+  config.requireAdminForStt = parseBoolEnv(process.env.PI_REMOTE_REQUIRE_ADMIN_FOR_STT, config.requireAdminForStt === true);
+  const disableShell = parseBoolEnv(process.env.PI_REMOTE_DISABLE_SHELL, false);
+  config.allowRemoteBash = disableShell ? false : parseBoolEnv(process.env.PI_REMOTE_ALLOW_BASH, config.allowRemoteBash !== false);
+  config.allowRemoteShell = disableShell ? false : parseBoolEnv(process.env.PI_REMOTE_ALLOW_SHELL, config.allowRemoteShell !== false);
+  config.securityHeaders = parseBoolEnv(process.env.PI_REMOTE_SECURITY_HEADERS, config.securityHeaders !== false);
+  if (!Array.isArray(config.cspConnectSrc)) config.cspConnectSrc = null;
+  if (!Array.isArray(config.cspExtraConnectSrc)) config.cspExtraConnectSrc = [];
   // Out-of-page notifications: env overrides URL; event matrix accepts only boolean true for the three keys.
   // Any defined env var wins (C-5), including empty string to temporarily pause delivery without editing config.json.
   if (process.env.PI_REMOTE_NOTIFY_WEBHOOK_URL != null) config.notifyWebhookUrl = String(process.env.PI_REMOTE_NOTIFY_WEBHOOK_URL).trim();
   else config.notifyWebhookUrl = typeof config.notifyWebhookUrl === "string" ? config.notifyWebhookUrl.trim() : "";
   config.notifyEvents = sanitizeNotifyEvents(config.notifyEvents);
+  const lanPolicyEnv = process.env.PI_REMOTE_LAN_POLICY;
+  if (lanPolicyEnv != null && String(lanPolicyEnv).trim() !== "") config.lanPolicy = String(lanPolicyEnv).trim().toLowerCase();
+  else config.lanPolicy = typeof config.lanPolicy === "string" ? config.lanPolicy.trim().toLowerCase() : "";
+  if (config.lanPolicy && !["off", "pinned", "private-subnet"].includes(config.lanPolicy)) {
+    console.warn(`[config] invalid lanPolicy value (expected "", "off", "pinned", or "private-subnet"): falling back to ""`);
+    config.lanPolicy = "";
+  }
+  config.allowLanLocal = parseBoolEnv(process.env.PI_REMOTE_ALLOW_LAN_LOCAL, config.allowLanLocal === true);
+  config.allowIpv6Lan = parseBoolEnv(process.env.PI_REMOTE_ALLOW_IPV6_LAN, config.allowIpv6Lan === true);
+  if (config.lanPolicy === "off") {
+    if (!process.env.PI_REMOTE_LOCAL_HOST) config.localHost = "127.0.0.1";
+    if (!process.env.PI_REMOTE_VIEWER_HOST) config.viewerHost = "127.0.0.1";
+  } else if (config.lanPolicy === "private-subnet") {
+    const hasExplicitViewer = fileKeys.has("viewerHost") && typeof config.viewerHost === "string" && config.viewerHost.trim() !== "";
+    if (!hasExplicitViewer && !process.env.PI_REMOTE_VIEWER_HOST) {
+      if (config.deploymentMode === "tailscale") {
+        console.warn(`[config] lanPolicy="private-subnet" overrides deploymentMode="tailscale" loopback viewerHost default (binding all interfaces with private-subnet source filtering). Set viewerHost explicitly if you want loopback-only.`);
+      }
+      config.viewerHost = config.allowIpv6Lan ? "::" : "0.0.0.0";
+    }
+    if (config.allowLanLocal) {
+      const hasExplicitLocal = fileKeys.has("localHost") && typeof config.localHost === "string" && config.localHost.trim() !== "";
+      if (!hasExplicitLocal && !process.env.PI_REMOTE_LOCAL_HOST) {
+        config.localHost = config.allowIpv6Lan ? "::" : "0.0.0.0";
+      }
+    }
+  }
   // Only the three documented values survive; anything else warns and falls
   // back to "allow" (same sanitize pattern as the rest of this loader).
   if (config.cryptoPlaintextRooms !== "allow" && config.cryptoPlaintextRooms !== "readonly" && config.cryptoPlaintextRooms !== "deny") {
-    console.warn(`[config] invalid cryptoPlaintextRooms value (${JSON.stringify(config.cryptoPlaintextRooms)}): falling back to "allow"`);
+    console.warn(`[config] invalid cryptoPlaintextRooms value (expected allow, readonly or deny): falling back to "allow"`);
     config.cryptoPlaintextRooms = "allow";
   }
+  validateAccess(config);
+  if (Object.hasOwn(config, "personalAccess")) config[ACCESS_FILE] = path.resolve(configPath);
   return config;
 }
 
@@ -381,6 +517,7 @@ module.exports = {
   STRING_CONFIG_FIELDS,
   BOOLEAN_CONFIG_FIELDS,
   loadConfig,
+  parseBoolEnv,
   usableToken,
   positiveInt,
   sanitizeNumericConfig,

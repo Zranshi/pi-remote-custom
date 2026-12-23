@@ -17,7 +17,8 @@
  */
 const fs = require("node:fs");
 const os = require("node:os");
-const path = require("node:path");
+const { keeperFile, viewerAddress, lanIpv6Candidates } = require("./access");
+const { isTailscaleIpv4, tailscaleInterfaces } = require("./tailscale");
 const crypto = require("node:crypto");
 const { hasCap, send } = require("./wire");
 
@@ -206,9 +207,8 @@ function pidAlive(pid) {
 /** Probe the active ephemeral tunnel URL for local serverless `attach --tunnel` mode (verifying PID liveness). */
 function readActiveLocalTunnelUrl(viewerPort, deps = {}) {
   const env = deps.env || process.env;
-  const agentDir = String((env && env.PI_CODING_AGENT_DIR) || "").trim() || path.join(os.homedir(), ".pi", "agent");
-  const file = deps.keeperStateFile || path.join(agentDir, "pi-remote-local.json");
   try {
+    const file = deps.keeperStateFile || keeperFile(env);
     if (!fs.existsSync(file)) return "";
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     if (!parsed || !parsed.tunnelUrl) return "";
@@ -240,6 +240,7 @@ function detectLanUrls(viewerPort, deps = {}) {
       const addr = String(info.address || "").trim();
       if (!addr || addr.startsWith("127.") || addr.startsWith("169.254.")) continue;
       if (addr.startsWith("198.18.") || addr.startsWith("198.19.")) continue;
+      if (isTailscaleIpv4(addr)) continue;
       if (seen.has(addr)) continue;
       seen.add(addr);
       let score = isVirtual ? 0 : 40;
@@ -253,16 +254,61 @@ function detectLanUrls(viewerPort, deps = {}) {
   return candidates.slice(0, 5).map((c) => `http://${c.addr}:${port}/`);
 }
 
-/** Aggregate reachable deployment access origins (public/tunnel URL + LAN URLs) for the Add Controller QR code. */
+/** Probe Tailscale IPv4 URLs (100.64.0.0/10) separately from LAN URLs so non-Tailscale phones never scan them by mistake. */
+function detectTailscaleUrls(viewerPort, deps = {}) {
+  const port = Number(viewerPort) || 7002;
+  const ifaces = tailscaleInterfaces(typeof deps.networkInterfaces === "function" ? deps.networkInterfaces : undefined);
+  return ifaces.slice(0, 3).map((item) => `http://${item.address}:${port}/`);
+}
+
+/** Probe opt-in IPv6 LAN URLs (ULA or local /64 prefix; excludes link-local and Tailscale ULA). */
+function detectIpv6LanUrls(viewerPort, deps = {}) {
+  const port = Number(viewerPort) || 7002;
+  const list = lanIpv6Candidates(typeof deps.networkInterfaces === "function" ? deps.networkInterfaces : undefined);
+  return list.slice(0, 3).map((item) => `http://[${item.address}]:${port}/`);
+}
+
+/** Aggregate reachable deployment access origins (public/tunnel URL + LAN URLs + Tailscale + opt-in IPv6 LAN) for the Add Controller QR code. */
 function resolveDeploymentAccess(config, relayContext, deps = {}) {
   const viewerPort = Number(deps.viewerPort || (relayContext && relayContext.viewerPort) || (config && config.viewerPort)) || 7002;
   const livePublic = normalizeAccessOrigin(relayContext && relayContext.publicUrl);
   const cfgPublic = normalizeAccessOrigin(config && config.publicUrl);
   const keeperTunnel = !livePublic && !cfgPublic ? readActiveLocalTunnelUrl(viewerPort, deps) : "";
   const publicUrl = livePublic || cfgPublic || keeperTunnel || "";
-  const lanUrls = detectLanUrls(viewerPort, deps);
+  const selected = viewerAddress(config, deps.networkInterfaces);
+  // Personal LAN access is advertised only after the additional listener is live (private-subnet shares the main listener).
+  const usesPinnedLan = !!config?.personalAccess && config?.lanPolicy !== "private-subnet" && config?.lanPolicy !== "off";
+  const bound = !usesPinnedLan || relayContext?.lanAddress === selected;
+  const lanUrls = selected === null ? detectLanUrls(viewerPort, deps) :
+    selected && bound ? [`http://${selected}:${viewerPort}/`] : [];
+  let publicIsTs = false;
+  try {
+    if (publicUrl && /\.ts\.net$/i.test(new URL(publicUrl).hostname)) publicIsTs = true;
+  } catch {}
+  const liveTsServe = normalizeAccessOrigin(relayContext && relayContext.tailscaleServeUrl);
+  const tailscaleUrl = liveTsServe || (publicIsTs ? publicUrl : "");
+  const host = String(config?.viewerHost || "0.0.0.0").trim();
+  const strictLocalOnly = config?.personalAccess === "local" && config?.deploymentMode !== "tailscale" && config?.lanPolicy !== "private-subnet";
+  // Raw Tailscale IP URLs (http://100.x:port/) require the listener to actually accept on that interface.
+  // HTTPS `tailscaleUrl` (via `tailscale serve`) proxies to 127.0.0.1 and works cleanly alongside personalAccess.
+  const allowTsUrls = !strictLocalOnly && config?.lanPolicy !== "off" &&
+    (host === "0.0.0.0" || host === "::" || isTailscaleIpv4(host));
+  const tailscaleUrls = allowTsUrls
+    ? (isTailscaleIpv4(host) ? [`http://${host}:${viewerPort}/`] : detectTailscaleUrls(viewerPort, deps))
+    : [];
+  const ipv6Urls = config?.allowIpv6Lan === true && (host === "::" || config?.lanPolicy === "private-subnet")
+    ? detectIpv6LanUrls(viewerPort, deps)
+    : [];
   const serverName = cleanShortText((config && config.serverName) || "", 64);
-  return { publicUrl, lanUrls, viewerPort, serverName };
+  return {
+    publicUrl,
+    lanUrls,
+    viewerPort,
+    serverName,
+    ...(tailscaleUrl ? { tailscaleUrl } : {}),
+    ...(tailscaleUrls.length ? { tailscaleUrls } : {}),
+    ...(ipv6Urls.length ? { ipv6Urls } : {}),
+  };
 }
 
 /** Coalesce multiple connection changes in the same tick and broadcast the latest roster to controllers declaring `viewer.controllers` or subscribed. */
@@ -295,6 +341,8 @@ module.exports = {
   buildControllersSnapshot,
   readActiveLocalTunnelUrl,
   detectLanUrls,
+  detectTailscaleUrls,
+  detectIpv6LanUrls,
   resolveDeploymentAccess,
   createControllersBroadcaster,
 };

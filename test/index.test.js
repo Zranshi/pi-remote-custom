@@ -834,3 +834,230 @@ test("forgetSession rewrites a non-minimal tombstone even at the same millisecon
   assert.equal(idx.forgetSession("admin", "d1", "s1", 400), true);
   assert.equal(fs.readFileSync(file, "utf8"), before, "minimal tombstone with older timestamp is not rewritten");
 });
+
+test("bulk deletion compacts all previews at the manifest timestamp with one atomic replacement", (t) => {
+  const idx = open();
+  const rows = Array.from({ length: 401 }, (_, i) => sess("row-" + i, { name: "old-preview-" + i }));
+  const ids = rows.map(r => r.id);
+  idx.applyManifest("admin", "d1", { sessions: [...rows, sess("keep")], updatedAt: 100 });
+  idx.applyManifest("admin", "d1", { sessions: [], removed: ids, updatedAt: 200 });
+  const file = idx._sessionsFile("admin", "d1");
+  const rename = t.mock.method(fs, "renameSync");
+  assert.equal(idx.forgetSessions("admin", "d1", ids, 200), true);
+  assert.equal(rename.mock.calls.filter(c => c.arguments[1] === file).length, 1);
+  assert.equal(fs.readFileSync(file, "utf8").includes("old-preview-"), false);
+  assert.deepEqual(idx.listSessions("admin", "d1").sessions.map(s => s.id), ["keep"]);
+  assert.equal(idx.getSession("admin", "d1", ids.at(-1)).deleted, true);
+});
+
+test("failed bulk tombstone sync preserves the old index and cache", (t) => {
+  const idx = open();
+  idx.applyManifest("admin", "d1", { sessions: [sess("one"), sess("two")], updatedAt: 100 });
+  const file = idx._sessionsFile("admin", "d1");
+  const before = fs.readFileSync(file, "utf8");
+  const fail = t.mock.method(fs, "fsyncSync", () => { throw Error("injected write failure"); });
+  assert.equal(idx.forgetSessions("admin", "d1", ["one", "two"], 200), false);
+  fail.mock.restore();
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  assert.equal(idx.listSessions("admin", "d1").total, 2);
+  assert.equal(fs.existsSync(file + ".tmp"), false);
+});
+
+test("server-owned device and viewer revocations survive a clock correction; old client reports stay stale", (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const idx = new AccountIndex(dir);
+  const device = { id: "clock", name: "Mac", keys: { sign: { pub: "public-record", addedAt: 3900 } } };
+  idx.upsertDevice("admin", device, 3900);
+  idx.upsertViewer("admin", { viewerId: "v1", signPub: "public-record" }, 3900);
+  idx.upsertDevice("admin", { id: device.id, keys: { sign: { ...device.keys.sign, revokedAt: 2400 } } }, 2400);
+  idx.upsertViewer("admin", { viewerId: "v1", revokedAt: 2400 }, 2400);
+  assert.equal(idx.upsertDevice("admin", { id: device.id, name: "old", updatedAt: 1500 }, 4000).stale, true);
+  for (const store of [idx, new AccountIndex(dir)]) {
+    assert.equal(store.getDeviceRow("admin", device.id).name, "Mac");
+    assert.equal(store.getDeviceRow("admin", device.id).keys.sign.revokedAt, 2400);
+    assert.equal(store.getViewerRow("admin", "v1").revokedAt, 2400);
+  }
+});
+
+test("credential changes fail on an incomplete write, keep the old binding and allow a durable retry", (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const idx = new AccountIndex(dir);
+  idx.issueDeviceToken("admin", "old", "first");
+  const realOpen = fs.openSync;
+  const realWrite = fs.writeSync;
+  const realClose = fs.closeSync;
+  const trackedFds = new Set();
+  try {
+    fs.openSync = (file, ...args) => {
+      const fd = realOpen(file, ...args);
+      if (String(file).endsWith("device-tokens.jsonl")) trackedFds.add(fd);
+      return fd;
+    };
+    fs.closeSync = (fd) => {
+      trackedFds.delete(fd);
+      return realClose(fd);
+    };
+    fs.writeSync = (fd, buffer, offset = 0, length, position) => {
+      if (!trackedFds.has(fd)) return realWrite(fd, buffer, offset, length, position);
+      realWrite(fd, buffer, offset, Math.min(10, length), position);
+      throw Object.assign(new Error("partial write"), { code: "ENOSPC" });
+    };
+    assert.throws(() => idx.revokeDeviceTokens("admin", "old"), /partial write/);
+  } finally {
+    fs.openSync = realOpen;
+    fs.writeSync = realWrite;
+    fs.closeSync = realClose;
+  }
+  assert.throws(() => idx.issueDeviceToken("admin", "old", "next", 6100, () => { throw new Error("roster refused"); }), /roster refused/);
+  for (const active of [idx, new AccountIndex(dir)]) {
+    assert.equal(active.hasDeviceToken("admin", "old"), true);
+    assert.deepEqual(active.deviceTokens("admin").map(row => row.hash), ["first"]);
+  }
+  assert.equal(idx.revokeDeviceTokens("admin", "old"), 1);
+  assert.equal(new AccountIndex(dir).hasDeviceToken("admin", "old"), false);
+});
+
+test("credential sync failure never acknowledges issuance or revocation ahead of disk", (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const idx = new AccountIndex(dir);
+  idx.issueDeviceToken("admin", "old", "first");
+  idx.upsertViewer("admin", { viewerId: "a", signPub: "public-record" });
+  const real = fs.fsyncSync;
+  const warn = console.warn;
+  try {
+    fs.fsyncSync = () => { throw Object.assign(new Error("sync failed"), { code: "EIO" }); };
+    console.warn = () => {};
+    assert.throws(() => idx.revokeDeviceTokens("admin", "old"), /sync failed/);
+    assert.throws(() => idx.upsertViewer("admin", { viewerId: "a", revokedAt: Date.now() }), /sync failed/);
+    assert.throws(() => idx.upsertDevice("admin", { id: "new", pairedAt: Date.now() }), /sync failed/);
+  } finally {
+    fs.fsyncSync = real;
+    console.warn = warn;
+  }
+  for (const store of [idx, new AccountIndex(dir)]) {
+    assert.equal(store.hasDeviceToken("admin", "old"), true);
+    assert.equal(store.getViewerRow("admin", "a").revokedAt, undefined);
+    assert.equal(store.getDeviceRow("admin", "new"), null);
+  }
+});
+
+test("index eviction preserves durable sessions, tombstones and ordering while bounding misses", async t => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const idx = new AccountIndex(dir);
+  idx.touchAccount("admin");
+  for (let n = 0; n < 128; n++) {
+    const device = "host" + n;
+    assert.equal(idx.applyManifest("admin", device, { updatedAt: 10, sessions: [sess("a"), sess("b")] }).written, 2);
+    idx.forgetSession("admin", device, "b", 12);
+  }
+  for (let i = 0; i < 512; i++) assert.equal(idx.getSession("admin", "missing" + i, "a"), null);
+  assert.ok(idx.fileCache.size <= 65);
+  for (let n = 0; n < 128; n++) {
+    const device = "host" + n;
+    assert.equal(idx.applyManifest("admin", device, { updatedAt: 9, sessions: [] }).stale, true);
+    assert.equal(idx.getSession("admin", device, "b").deleted, true);
+    assert.deepEqual(idx.listSessions("admin", device).sessions.map(row => row.id), ["a"]);
+  }
+  await compactTick();
+  idx.release();
+  for (const cache of [idx.fileCache, idx.hotSessions, idx.lastManifestAt, idx.tokenCache]) assert.equal(cache.size, 0);
+});
+
+test("an interrupted line or a missing newline cannot swallow the next device and session rows", t => {
+  for (const ending of ["complete", "torn"]) {
+    const dir = tmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const index = new AccountIndex(dir);
+    index.touchAccount("first");
+    index.upsertDevice("first", { id: "one" });
+    index.applyManifest("first", "one", { sessions: [sess("original")], updatedAt: 1 });
+    const files = [path.join(dir, "index.jsonl"), index._devicesFile("first"), index._sessionsFile("first", "one")];
+    index.release();
+    for (const file of files) {
+      if (ending === "complete") fs.truncateSync(file, fs.statSync(file).size - 1);
+      else fs.appendFileSync(file, Buffer.from('{"name":"会').subarray(0, -1));
+    }
+    const resumed = new AccountIndex(dir);
+    resumed.touchAccount("second");
+    resumed.upsertDevice("first", { id: "two" });
+    assert(resumed.applyManifest("first", "one", { sessions: [sess("added")], updatedAt: 2 }).ok);
+    resumed.release();
+    const reopened = new AccountIndex(dir);
+    assert.deepEqual(reopened.accountIds(), ["first", "second"]);
+    assert(reopened.getDeviceRow("first", "one") && reopened.getDeviceRow("first", "two"));
+    assert(reopened.getSession("first", "one", "original") && reopened.getSession("first", "one", "added"));
+    reopened.release();
+  }
+});
+
+test("partial manifest batches roll back before a later successful update becomes visible", t => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const index = new AccountIndex(dir);
+  const apply = (updatedAt, ...ids) => index.applyManifest("admin", "desk", { updatedAt, sessions: ids.map(id => sess(id)) });
+  assert(apply(1, "stable").ok);
+  const file = index._sessionsFile("admin", "desk");
+  const before = fs.readFileSync(file);
+  const realOpen = fs.openSync;
+  const realWrite = fs.writeSync;
+  const realClose = fs.closeSync;
+  for (const fault of ["short", "reported", "complete"]) {
+    const trackedFds = new Set();
+    let shortOnce = false;
+    const openHook = t.mock.method(fs, "openSync", (target, ...args) => {
+      const fd = realOpen(target, ...args);
+      if (target === file) trackedFds.add(fd);
+      return fd;
+    });
+    const closeHook = t.mock.method(fs, "closeSync", (fd) => {
+      trackedFds.delete(fd);
+      return realClose(fd);
+    });
+    const hook = t.mock.method(fs, "writeSync", (fd, body, offset = 0, length, position) => {
+      if (!trackedFds.has(fd)) return realWrite(fd, body, offset, length, position);
+      if (fault === "short") {
+        if (shortOnce) return 0;
+        shortOnce = true;
+        return realWrite(fd, body, offset, Math.min(body.indexOf(10, offset) - offset + 8, length), position);
+      }
+      const sliceLen = fault === "complete" ? length : Math.min(body.indexOf(10, offset) - offset + 8, length);
+      realWrite(fd, body, offset, sliceLen, position);
+      throw Object.assign(Error("injected"), { code: "ENOSPC" });
+    });
+    assert.equal(apply(3, "torn-a", "torn-b").reason, "write_failed");
+    hook.mock.restore();
+    openHook.mock.restore();
+    closeHook.mock.restore();
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.equal(index.listSessions("admin", "desk").total, 1);
+  }
+  assert(apply(2, "retry").ok, "a failed batch never advances the timestamp guard");
+  const reopened = new AccountIndex(dir);
+  assert.deepEqual(reopened.listSessions("admin", "desk").sessions.map(row => row.id).sort(), ["retry", "stable"]);
+  index.release();
+  reopened.release();
+});
+
+test("forgetSessions skips pointless rewrite when minimal tombstone is already compacted at same timestamp", (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const index = new AccountIndex(dir);
+  index.applyManifest("admin", "d1", { sessions: [sess("one", { name: "Secret" })], updatedAt: 100 });
+  const file = index._sessionsFile("admin", "d1");
+  assert.equal(index.forgetSessions("admin", "d1", ["one"], 200), true);
+  assert.equal(fs.readFileSync(file, "utf8").includes("Secret"), false);
+  const rename = t.mock.method(fs, "renameSync");
+  assert.equal(index.forgetSessions("admin", "d1", ["one"], 200), true);
+  assert.equal(rename.mock.calls.filter(c => c.arguments[1] === file).length, 0);
+  // Fresh instance loading an already-compacted minimal tombstone also skips rewrite at the same timestamp.
+  const reopened = new AccountIndex(dir);
+  assert.equal(reopened.forgetSessions("admin", "d1", ["one"], 200), true);
+  assert.equal(rename.mock.calls.filter(c => c.arguments[1] === file).length, 0);
+  rename.mock.restore();
+  index.release();
+  reopened.release();
+});

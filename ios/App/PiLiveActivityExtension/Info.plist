@@ -3,7 +3,16 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh_CN</string>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh-Hans</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>es</string>
+		<string>fr</string>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>Pi-Remote Live</string>
 	<key>CFBundleExecutable</key>
@@ -17,9 +26,9 @@
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.4.0</string>
+	<string>2.5.2</string>
 	<key>CFBundleVersion</key>
-	<string>20400</string>
+	<string>20502</string>
 	<key>MinimumOSVersion</key>
 	<string>16.1</string>
 	<key>NSExtension</key>

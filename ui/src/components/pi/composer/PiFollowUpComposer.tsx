@@ -208,6 +208,7 @@ export interface PiFollowUpComposerProps extends Omit<ComponentProps<"div">, "ch
   /** Draft setter (controlled when provided: input value = draft; otherwise manages internal state) */
   onDraftChange?: (draft: string) => void
   /** Send: desktop Enter (⇧Enter newline) or black circle button; mobile uses black circle button only (design section 4.2 item 8) */
+  sendBlocked?: boolean
   onSend?: () => void
   /** Stop generation: black circle stop (S3) or bare stop icon (S4) */
   onStop?: () => void
@@ -285,6 +286,7 @@ export function PiFollowUpComposer({
   topNote,
   static: staticProp,
   onDraftChange,
+  sendBlocked,
   onSend,
   onStop,
   plusMenu,
@@ -342,7 +344,7 @@ export function PiFollowUpComposer({
   const blocked = blockedBy === "approval"
   const block = composerBlockOf(state, blockedBy ?? null, hasContent)
   const btn = block.button
-  const canSend = btn.variant === "send" && !btn.disabled
+  const canSend = btn.variant === "send" && !btn.disabled && !sendBlocked
   // S2 sending (awaiting ack): interactive spins only after delay threshold; static (gallery) spins immediately
   const sending = btn.variant === "send" && btn.disabled
   const sendingLate = useLate(!isStatic && sending, SENDING_SPINNER_DELAY)
@@ -636,6 +638,7 @@ export function PiFollowUpComposer({
     ) : (
       plusButton
     )
+
   const ghostStop = btn.ghostStop ? (
     <GhostIconButton
       data-cw-id="pi-composer-ghost-stop"
@@ -650,8 +653,8 @@ export function PiFollowUpComposer({
       variant={btn.variant}
       data-cw-id={`pi-composer-${btn.variant}`}
       aria-label={composerButtonLabel(btn)}
-      disabled={btn.disabled && btn.variant !== "send-muted"}
-      aria-disabled={btn.disabled || undefined}
+      disabled={(btn.disabled && btn.variant !== "send-muted") || (!!sendBlocked && btn.variant === "send")}
+      aria-disabled={btn.disabled || (!!sendBlocked && btn.variant === "send") || undefined}
       size={phone ? 40 : "md"}
       icon={spinning ? <PiSpinner size={phone ? 16 : 12} strokeWidth={phone ? 2 : 1.75} label={t("Sending")} className="text-(--cw-primary-fg)" /> : undefined}
       className={cn(

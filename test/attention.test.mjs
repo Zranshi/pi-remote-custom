@@ -4,26 +4,35 @@
 // Pure Node test (neither attention.ts nor presence.ts depends on DOM).
 import test from "node:test"
 import assert from "node:assert/strict"
-import {
-  attentionCountByDevice,
-  attentionCountOf,
-  attentionForRoom,
-  attentionItemsOf,
-  attentionRoomTitle,
-  emptyRoomTurnTracker,
-  forgetRoomTurnEnd,
-  roomAttentionSeedOf,
-  roomTurnEndsOf,
-  roomTurnSeedsOf,
-  seedRoomTurnEnds,
-  trackRoomEventEdge,
-  trackRoomListEdges,
-  trackRoomOfflineEdge,
-} from "../ui/src/relay/attention.ts"
-import { attentionDotOf } from "../ui/src/relay/presence.ts"
-import { parseRooms } from "../ui/src/relay/devices.ts"
-import { dialogStatusPhrase, roomEventPhrase, roomStatusLine } from "../ui/src/relay/roomStatus.ts"
-import { cleanSessionTitleText, truncateCodePoints, SESSION_TITLE_MAX } from "../ui/src/relay/titleText.ts"
+const _prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+Object.defineProperty(globalThis, "navigator", { value: { languages: ["en-US"], language: "en-US" }, configurable: true })
+let attentionCountByDevice, attentionCountOf, attentionForRoom, attentionItemsOf, attentionRoomTitle, emptyRoomTurnTracker, forgetRoomTurnEnd, roomAttentionSeedOf, roomTurnEndsOf, roomTurnSeedsOf, seedRoomTurnEnds, trackRoomEventEdge, trackRoomListEdges, trackRoomOfflineEdge
+let attentionDotOf, parseRooms, dialogStatusPhrase, roomEventPhrase, roomStatusLine, cleanSessionTitleText, truncateCodePoints, SESSION_TITLE_MAX
+try {
+  ;({
+    attentionCountByDevice,
+    attentionCountOf,
+    attentionForRoom,
+    attentionItemsOf,
+    attentionRoomTitle,
+    emptyRoomTurnTracker,
+    forgetRoomTurnEnd,
+    roomAttentionSeedOf,
+    roomTurnEndsOf,
+    roomTurnSeedsOf,
+    seedRoomTurnEnds,
+    trackRoomEventEdge,
+    trackRoomListEdges,
+    trackRoomOfflineEdge,
+  } = await import("../ui/src/relay/attention.ts"))
+  ;({ attentionDotOf } = await import("../ui/src/relay/presence.ts"))
+  ;({ parseRooms } = await import("../ui/src/relay/devices.ts"))
+  ;({ dialogStatusPhrase, roomEventPhrase, roomStatusLine } = await import("../ui/src/relay/roomStatus.ts"))
+  ;({ cleanSessionTitleText, truncateCodePoints, SESSION_TITLE_MAX } = await import("../ui/src/relay/titleText.ts"))
+} finally {
+  if (_prevNav) Object.defineProperty(globalThis, "navigator", _prevNav)
+  else delete globalThis.navigator
+}
 
 function room(id, extra = {}) {
   return {
@@ -534,7 +543,7 @@ test("status line · offline: appends relative time when present; bare Ended oth
   assert.deepEqual(roomStatusLine({ online: false, busy: false, lastActivity: 0 }, SL_NOW), { text: "Ended", tone: "offline" })
   assert.deepEqual(
     roomStatusLine({ online: false, busy: false, lastActivity: SL_NOW - MIN, waiting: [{ kind: "confirm", startedAt: SL_NOW - MIN }] }, SL_NOW),
-    { text: "Ended · 1 minutes ago", tone: "offline" },
+    { text: "Ended · 1 minute ago", tone: "offline" },
   )
 })
 
@@ -554,7 +563,7 @@ test("status line · waiting: picks earliest entry, copy mapped by kind", () => 
 test("status line · waitingPrompt fallback: legacy single-slot signal uses generic waiting phrase", () => {
   assert.deepEqual(
     roomStatusLine({ online: true, busy: false, waiting: [], waitingPrompt: { kind: "confirm", title: "Title not shown here", at: SL_NOW - MIN } }, SL_NOW),
-    { text: "Waiting for your response · 1 minutes ago", tone: "waiting" },
+    { text: "Waiting for your response · 1 minute ago", tone: "waiting" },
   )
 })
 
@@ -636,4 +645,15 @@ test("title derivation: attentionRoomTitle cleans firstMessage and falls back to
   assert.equal(attentionRoomTitle({ ...base, firstMessage: "Please check\nthis error" }), "Please check this error")
   assert.equal(attentionRoomTitle({ ...base, firstMessage: "  \n " }), "proj", "blank firstMessage falls back to directory name")
   assert.equal(attentionRoomTitle({ ...base, name: "Session Name", firstMessage: "First msg" }), "Session Name", "pi session name still beats firstMessage")
+})
+
+test("a ledger-aware roster never announces completion based on a falling busy flag alone", () => {
+  const busy = trackRoomListEdges(emptyRoomTurnTracker(), [room("other", { busy: true })], "active", 100, true)
+  const idle = trackRoomListEdges(busy, [room("other", { busy: false })], "active", 200, true)
+  assert.equal(idle.ends.size, 0)
+  const seeded = seedRoomTurnEnds(idle, [{ roomId: "other", kind: "error", at: 170 }], "active")
+  assert.equal(seeded.ends.get("other").error, true)
+  assert.equal(seeded.ends.get("other").at, 170)
+  const legacy = trackRoomListEdges(busy, [room("other", { busy: false })], "active", 200)
+  assert.equal(legacy.ends.size, 1)
 })

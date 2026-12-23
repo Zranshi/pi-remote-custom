@@ -130,12 +130,29 @@ test("Capacitor iOS config, SwiftPM package, AppDelegate, and Info.plist meet iO
   assert.match(appDelegate, /PiBridgeViewController\(\)/);
   assert.match(appDelegate, /ApplicationDelegateProxy\.shared\.application\(app, open: url/);
   assert.match(appDelegate, /makeKeyAndVisible\(\)/);
+  assert.match(appDelegate, /func openURLOptions\(from contextOptions: UIScene\.OpenURLOptions\)/);
+  assert.match(appDelegate, /options\[\.sourceApplication\] = sourceApplication/);
+  assert.match(appDelegate, /\.openInPlace: contextOptions\.openInPlace/);
+  assert.match(appDelegate, /for context in connectionOptions\.urlContexts/);
+  assert.match(appDelegate, /for activity in connectionOptions\.userActivities/);
+  assert.doesNotMatch(appDelegate, /connectionOptions\.urlContexts\.first/);
+  assert.doesNotMatch(appDelegate, /else if let activity = connectionOptions\.userActivities\.first/);
+  const willConnectMatch = appDelegate.match(/willConnectTo[\s\S]*?(?=\n    func sceneWillResignActive)/);
+  assert.ok(willConnectMatch);
+  const willConnectLaunch = willConnectMatch[0].split("#if DEBUG")[0];
+  assert.doesNotMatch(willConnectLaunch, /DispatchQueue\.main\.async/, "cold-launch URL/activity forwarding must run synchronously after makeKeyAndVisible");
+  assert.match(willConnectLaunch, /openURLOptions\(from: context\.options\)/);
+  const openUrlCtxMatch = appDelegate.match(/func scene\(_ scene: UIScene, openURLContexts[\s\S]*?\n    \}/);
+  assert.ok(openUrlCtxMatch);
+  assert.match(openUrlCtxMatch[0], /openURLOptions\(from: context\.options\)/);
+  assert.doesNotMatch(openUrlCtxMatch[0], /options: \[:\]/);
 
   const bridgeVc = fs.readFileSync(path.join(ROOT, "ios", "App", "App", "PiBridgeViewController.swift"), "utf8");
   assert.match(bridgeVc, /class PiBridgeViewController:\s*CAPBridgeViewController/);
   assert.match(bridgeVc, /registerPluginInstance\(PiLiveUpdatePlugin\(\)\)/);
 
   const infoPlist = fs.readFileSync(path.join(ROOT, "ios", "App", "App", "Info.plist"), "utf8");
+  assert.match(infoPlist, /<key>CFBundleDevelopmentRegion<\/key>\s*<string>en<\/string>/);
   assert.match(infoPlist, /<key>CFBundleDisplayName<\/key>\s*<string>Pi-Remote<\/string>/);
   assert.match(infoPlist, /<key>NSAllowsArbitraryLoads<\/key>\s*<true\/>/);
   // Apple iOS 10+ ATS ignores NSAllowsArbitraryLoads if NSAllowsLocalNetworking is also set,
@@ -242,6 +259,13 @@ test("iOS Dynamic Island ActivityKit plugin, WidgetKit extension, keyboard resum
   assert.match(plugin, /beginBackgroundTask\(withName:\s*"PiRemoteLiveActivity"\)/);
   assert.match(plugin, /func runDemo\(/);
   assert.match(plugin, /func openPromotionSettings\(/);
+  const pluginDeinitMatch = plugin.match(/deinit \{[\s\S]*?\n    \}/);
+  assert.ok(pluginDeinitMatch, "PiLiveUpdatePlugin must define deinit");
+  assert.match(pluginDeinitMatch[0], /Thread\.isMainThread/);
+  assert.match(pluginDeinitMatch[0], /DispatchQueue\.main\.async\(execute: cleanup\)/);
+  assert.match(pluginDeinitMatch[0], /UIApplication\.shared\.endBackgroundTask\(taskId\)/);
+  assert.doesNotMatch(pluginDeinitMatch[0], /self\.endBackgroundKeepAlive\(\)/);
+  assert.doesNotMatch(pluginDeinitMatch[0], /let cleanup = \{[\s\S]*?self\./);
   assert.equal(/tickTimer/.test(plugin), false, "PiLiveUpdatePlugin must not periodically re-post Live Activity updates");
   assert.equal(HAS_CJK.test(plugin), false, "PiLiveUpdatePlugin.swift must contain zero CJK characters");
 
@@ -335,6 +359,7 @@ test("iOS Dynamic Island ActivityKit plugin, WidgetKit extension, keyboard resum
   assert.match(plugin, /call\.getInt\("contextPercent"\)/);
 
   const extPlist = fs.readFileSync(path.join(ROOT, "ios", "App", "PiLiveActivityExtension", "Info.plist"), "utf8");
+  assert.match(extPlist, /<key>CFBundleDevelopmentRegion<\/key>\s*<string>en<\/string>/);
   assert.match(extPlist, /<string>com\.apple\.widgetkit-extension<\/string>/);
   assert.match(extPlist, /<string>com\.piremote\.app\.LiveActivity<\/string>/);
   assert.match(extPlist, /<string>XPC!<\/string>/);
@@ -371,6 +396,7 @@ test("iOS Dynamic Island ActivityKit plugin, WidgetKit extension, keyboard resum
   assert.match(bridgeVc, /CIColorInvert/);
   assert.match(bridgeVc, /class PiSpeechPlugin:\s*CAPPlugin,\s*CAPBridgedPlugin/);
   assert.match(bridgeVc, /SFSpeechRecognizer/);
+  assert.match(bridgeVc, /Locale\(identifier: Self\.resolveSpeechLocaleIdentifier\(lang\)\)/);
   assert.match(bridgeVc, /AVAudioEngine/);
   assert.equal(HAS_CJK.test(bridgeVc), false, "PiBridgeViewController.swift must contain zero CJK characters");
 
@@ -632,7 +658,48 @@ test("iOS native Cloud STT 16kHz PCM WAV recorder integrates cleanly with voice.
   assert.match(bridgeVc, /AVAudioSession\.interruptionNotification/);
   assert.match(bridgeVc, /"wavLevel"/);
   assert.match(bridgeVc, /"wavAutoStop"/);
+  assert.match(bridgeVc, /static func resolveSpeechLocaleIdentifier\(/);
+  assert.match(bridgeVc, /Locale\.preferredLanguages/);
+  assert.match(bridgeVc, /let explicit = raw\?\.trimmingCharacters\(in: \.whitespacesAndNewlines\) \?\? ""/);
+  assert.match(bridgeVc, /if !explicit\.isEmpty \{\s*return explicit\s*\}/);
+  assert.match(bridgeVc, /for candidate in preferredLanguages/);
+  assert.match(bridgeVc, /split\(whereSeparator: \{ \$0 == "-" \|\| \$0 == "_" \}\)\.first/);
+  assert.doesNotMatch(bridgeVc, /preferredLanguages\.first/);
+  assert.doesNotMatch(bridgeVc, /system\.hasPrefix\(/);
+  for (const [code, tag] of [
+    ["zh", "zh-CN"],
+    ["ja", "ja-JP"],
+    ["ko", "ko-KR"],
+    ["es", "es-ES"],
+    ["fr", "fr-FR"],
+    ["en", "en-US"],
+  ]) {
+    assert.match(
+      bridgeVc,
+      new RegExp(`case "${code}": return "${tag}"`),
+      `resolveSpeechLocaleIdentifier must map exact ${code} -> ${tag}`,
+    );
+  }
+  assert.match(bridgeVc, /return "en-US"/);
+  const speechDeinitMatch = bridgeVc.match(/deinit \{\s*let timer = wavMeterTimer[\s\S]*?\n    \}/);
+  assert.ok(speechDeinitMatch, "PiSpeechPlugin must guard wavMeterTimer invalidation in deinit");
+  assert.match(speechDeinitMatch[0], /Thread\.isMainThread/);
+  assert.match(speechDeinitMatch[0], /DispatchQueue\.main\.async/);
+  assert.doesNotMatch(speechDeinitMatch[0], /DispatchQueue\.main\.async \{[\s\S]*?self\./);
+  assert.match(bridgeVc, /Locale\(identifier: Self\.resolveSpeechLocaleIdentifier\(lang\)\)/);
+  assert.equal(/lang\.isEmpty \? "en-US" : lang/.test(bridgeVc), false, "empty lang must follow system preferredLanguages before en-US fallback");
+  assert.match(bridgeVc, /request\.append\(buffer\)/, "audio tap captures request directly to avoid cross-thread self.recognitionRequest race");
   assert.equal(/[\u4e00-\u9fff]/.test(bridgeVc), false, "PiBridgeViewController.swift must remain pure ASCII");
+
+  const appPlist = fs.readFileSync(path.join(ROOT, "ios", "App", "App", "Info.plist"), "utf8");
+  const extPlist = fs.readFileSync(path.join(ROOT, "ios", "App", "PiLiveActivityExtension", "Info.plist"), "utf8");
+  for (const [name, plist] of [["App", appPlist], ["PiLiveActivityExtension", extPlist]]) {
+    assert.match(plist, /<key>CFBundleDevelopmentRegion<\/key>\s*<string>en<\/string>/, `${name} Info.plist development region must stay en`);
+    assert.match(plist, /<key>CFBundleLocalizations<\/key>/, `${name} Info.plist must declare CFBundleLocalizations`);
+    for (const loc of ["en", "zh-Hans", "ja", "ko", "es", "fr"]) {
+      assert.match(plist, new RegExp(`<string>${loc}</string>`), `${name} Info.plist missing localization ${loc}`);
+    }
+  }
 
   const composer = fs.readFileSync(path.join(ROOT, "ui", "src", "pi", "containers", "ComposerContainer.tsx"), "utf8");
   assert.match(composer, /data-stt-mode=\{dictation\.mode\}/);
@@ -735,8 +802,8 @@ test("mobile composer shows truncated model name, TranscriptContainer surfaces l
     path.join(ROOT, "ui", "src", "pi", "containers", "NewSessionContainer.tsx"),
     "utf8",
   );
-  assert.match(newSess, /markSessionLaunching\(targetRoomId\)/);
-  assert.match(newSess, /clearSessionLaunching\(targetRoomId\)/);
+  assert.match(newSess, /markSessionLaunching\(id\)/);
+  assert.match(newSess, /clearSessionLaunching\(id\)/);
 
   const phoneApp = fs.readFileSync(path.join(ROOT, "ui", "src", "pi", "containers", "PhoneApp.tsx"), "utf8");
   assert.equal(/top:\s*`calc\(var\(--cw-pi-safe-top/.test(phoneApp), false, "no floating top notice banner on mobile");
@@ -762,10 +829,18 @@ test("iPadOS & iPad mini upgrade: PiWindowMetricsPlugin, UIKeyCommand HUD, scope
   assert.match(plist, /NSSupportsLiveActivities/);
   assert.match(plist, /UISupportedInterfaceOrientations~ipad[\s\S]{0,120}UIInterfaceOrientationLandscapeLeft/, "iPad prefers Landscape first");
   assert.equal(/UIApplicationSupportsMultipleScenes[\s\S]{0,60}<true\/>/.test(plist), false, "Multiple Scenes deferred to M4");
+  assert.match(plist, /<key>UIApplicationSceneManifest<\/key>/, "iOS 27 SDK requires UIApplicationSceneManifest");
+  assert.match(plist, /<key>UISceneDelegateClassName<\/key>\s*<string>\$\(PRODUCT_MODULE_NAME\)\.SceneDelegate<\/string>/);
+
+  const appDelegateScene = fs.readFileSync(path.join(ROOT, "ios", "App", "App", "AppDelegate.swift"), "utf8");
+  assert.match(appDelegateScene, /class SceneDelegate:\s*UIResponder,\s*UIWindowSceneDelegate/);
+  assert.match(appDelegateScene, /configurationForConnecting/);
 
   const pbx = fs.readFileSync(path.join(ROOT, "ios", "App", "App.xcodeproj", "project.pbxproj"), "utf8");
   assert.match(pbx, /PiWindowMetricsPlugin\.swift in Sources/);
   assert.match(pbx, /TARGETED_DEVICE_FAMILY = "1,2"/);
+  assert.equal(/IPHONEOS_DEPLOYMENT_TARGET = 14\.0;/.test(pbx), false, "Xcode 27.3 rejects deployment target below 15.0");
+  assert.match(pbx, /IPHONEOS_DEPLOYMENT_TARGET = 15\.0;/);
 
   const metricsSwift = fs.readFileSync(path.join(ROOT, "ios", "App", "App", "PiWindowMetricsPlugin.swift"), "utf8");
   assert.equal(/[\u3400-\u9fff\uf900-\ufaff]/.test(metricsSwift), false, "PiWindowMetricsPlugin.swift must be pure ASCII");

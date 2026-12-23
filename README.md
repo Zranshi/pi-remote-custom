@@ -33,6 +33,8 @@
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
+**Using Pi on your own devices?** [Start on one computer](#quick-start) with a local-only setup. Then [connect your phone](#connect-a-phone-on-trusted-wi-fi), [pause sharing](#stop-or-pause-access) or [troubleshoot an installation](#find-and-repair-a-problem). Personal access has no time limit. A new background session stays open when idle.
+
 Pi-Remote attaches to a running [pi](https://github.com/earendil-works/pi) session through pi's official extension API. It never modifies pi's source code and never hijacks your terminal. Your session stays in the local pi process on Windows, macOS, or Linux at all times, while your browser, Android app, or iPhone stays synced in real time — letting you read replies, inspect referenced files, answer model questions, switch models, run commands, and launch sessions across multiple machines.
 
 > **Relationship to pi**: Pi-Remote is a companion tool built for [pi](https://github.com/earendil-works/pi), Earendil's terminal coding agent, using pi's official extension API. It is not a fork, variant, or replacement of pi — pi continues running in your local terminal while Pi-Remote adds a remote mirror and control surface.
@@ -104,12 +106,12 @@ npm run build:ios
 - **Interactive Q&A & Approvals (`ask_user`)** — Answer model questions (single-select with inline custom input while keeping all options visible, multi-select, confirmations, free text) and tool approval prompts directly from web or mobile, including live hot-reclamation of open local prompts.
 - **Remote File Viewer with 5-Minute Ephemeral Cache** — Click Markdown links (`[label](path)`, `file:///...#L10-L20`), inline code paths with line ranges (`bridge.ts:160-170`), or bare file path mentions in model replies — including in archived / unloaded sessions:
   - Line-range jump & highlight, Markdown Preview / Source toggle, animated file loading view, and one-click manual refresh.
-  - **Zero persistent file storage on the relay**: small referenced files (≤ 512 KB) are pre-uploaded asynchronously to a pure in-memory 5-minute TTL cache on the relay (never written to disk, automatically invalidated after `write`/`edit`, and disabled for E2EE rooms). Once expired (> 5 min), clicking immediately pulls the latest version from your machine (up to 5 MB).
+  - **In-memory file previews.** The extension can prefetch referenced files up to 512 KiB. Previews expire after five minutes by default. Edits through Pi invalidate the preview. Encrypted rooms skip prefetching. For a fresh copy, open the file while the source computer is connected. Manual requests support up to 5 MiB.
 - **Smart Session, Model Picker & Official Context Presets** — Existing sessions automatically resume with their last-used model and thinking level; new sessions use your configured default model. Cursor-style model picker shows context window + thinking level (`1M Max`, `128K High`, `Fast`) with hover-only descriptions and an inline Edit panel (`Context`, `Effort`, `Options`); Settings › Models offers official catalog/family context-window & max-output presets.
 - **Unified Cloud Speech-to-Text (STT) & Push-to-Talk** — Relay exposes `/api/stt/{config,test,transcribe}` (supporting binary WAV, JSON base64, and multipart upload) with `0600` masked key storage and pure in-memory audio forwarding. Built-in support for **Alibaba Cloud DashScope** (`qwen3.8-omni-flash`, `qwen3-asr-flash`), **DeepSeek ASR** (`/tools/asr`), and user-defined custom providers (`openai_whisper`, `dashscope_chat_audio`, `deepseek_asr`) managed in Settings › General › Voice Input, paired with universal 16kHz PCM WAV push-to-talk across Web, iOS, and Android.
 - **Multi-Device, Remote Controllers & QR Join** — Connect Windows, macOS, and Linux machines to one relay simultaneously. Settings › Devices is organized into two halves: **Pi Hosts** on top (`Add Device` pairing) and **Remote Control Devices** below (live online Web / Phone / Tablet controller counts and roster), with an **Add Control Device** QR share panel (one-scan join link, native App deep link, URL-only mode, copy link, and PNG export; automatically detects configured `PI_REMOTE_PUBLIC_URL`, live `--tunnel` random domains, and LAN IPs). You can also run completely serverless via `setup --local` or `npm run relay:tunnel`.
 - **Interactive Shell & Scheduled Tasks** — Built-in interactive PTY shell (including E2EE shell support), remote bash, session tree / fork / clone / compact, inbox notifications, and scheduled messages.
-- **6 Languages & Adaptive Themes** — Simplified Chinese, English, Japanese, Korean, French, and Spanish, with light / dark / system themes across desktop, tablet, and mobile.
+- **6 Languages & Adaptive Themes** — Pi-Remote opens in English by default on desktop, tablet, and mobile. The login page and Settings let you switch to Simplified Chinese, Japanese, Korean, French, or Spanish. Your choice is saved on the device. Light, dark, and system themes are available.
 
 ---
 
@@ -123,7 +125,7 @@ npm run build:ios
 |---|---|---|
 | Sync extension | `extension/src/` → `extension/pi-remote-sync.ts` | Runs inside the local `pi` process. Streams session events, executes remote commands, handles interactive prompts, and pre-uploads referenced small files to the relay's 5-min ephemeral RAM cache |
 | Device attach daemon | `deploy/attach.cjs` & `deploy/lib/` | Keeps the device reachable, launches new sessions on demand, manages session archives, and serves `get_file` for archived/unloaded sessions inside allowed directories |
-| Relay server | `relay/` | Lightweight Node WebSocket relay handling auth, routing, device/session index, and a pure-RAM 5-minute ephemeral file cache (no model credentials, no persistent file storage) |
+| Relay server | `relay/` | Authenticates devices and viewers, routes traffic and maintains the session index. File previews stay in memory. The relay stores operational data and can also store [message history](#stored-sessions-and-recovery). |
 | Web UI | `ui/` | Cursor-style desktop, tablet, and mobile interface built with React + Vite |
 | Mobile apps | `android/` & `ios/` | Native Capacitor wrappers adding Android 16 Live Updates / Fluid Cloud, iOS Dynamic Island Live Activities, multi-server profiles, and native file export |
 
@@ -133,18 +135,170 @@ Full wire protocol details: [readyUI/data-interface.md](readyUI/data-interface.m
 
 ## Quick Start
 
-**Prerequisite**: Install [pi](https://github.com/earendil-works/pi) first and verify it runs locally (`Node >= 22.18`):
+Install [Pi](https://github.com/earendil-works/pi) on the computer that will run your sessions. Use Node.js 24 LTS, or a version supported by both Pi-Remote (22.18 or newer) and your Pi release. Pi 1.10.0 requires Node.js 22.19 or newer.
 
 ```bash
 npm install -g @earendil-works/pi-coding-agent
+pi --version
 ```
 
-Run locally without a cloud server (with built-in temporary random domain + one-scan mobile QR code — no typing long tunnel URLs or tokens):
+**Using Pi Remote with a private group?** Choose **Team** on the sign-in screen and enter the team server address and your own member key. First-time members can redeem an invitation there. See [Set up a private team](DOC/90-private-team-mode.md) for the separate service, first administrator, project grants and recovery. Personal setup remains independent.
+
+### Personal setup on this computer
+
+1. In the Pi-Remote directory run `npm run personal`. It checks Pi, installs locked dependencies, builds the web app, creates local credentials and installs the extension. A new installation listens on this computer only.
+2. Run `pi` in your project. If this is your first time using Pi, configure your provider in Pi and check that you can send a message there. Pi-Remote uses that session's model. Provider keys stay in Pi.
+3. Open the printed address on this computer. Sign in with `viewerToken` from `relay/config.json`. Keep all tokens private. A device token or model API key will not sign you into the web app.
+4. Open the running session, send a short message and reload the page. You should see the same reply once.
+
+Use `npm run personal -- --plan` to preview changes or `npm run personal -- --check` for read-only checks of the installed files. Neither command starts the server. If auto-attach is disabled, run `node deploy/attach.cjs` in this directory before starting Pi.
+
+Rerun `npm run personal` after a failed installation. It keeps existing credentials, user preferences and unrelated developer packages. A damaged relay dependency is replaced only after the replacement loads successfully. The prior copy is kept in the reported backup directory. If two terminals start setup, let the first finish and retry. The installer checks UI source files, the lockfile and the built assets, including pages loaded on demand. Unchanged installs reuse the current build.
+
+**Keep the data folder private.** The relay can save device and session names, preferences and delivery receipts even with message storage off. Scheduled prompts are saved as plaintext for later delivery. Check [stored sessions and recovery](#stored-sessions-and-recovery) before sharing a backup.
+
+#### Sign in and connect another device
+
+- **Open your sessions on a browser or phone.** Use the viewer address and `viewerToken` from the same installation. A join QR contains a reusable secret. Treat it like a password. Use the URL-only option for screenshots or screen sharing. The default address works on this computer. See the private network instructions below before adding a phone.
+- **Add a computer running Pi.** In Settings → Device, choose Add device. Generate a single-use code with `adminToken` and run the displayed pairing command on that computer. For an existing relay accessible to both computers, `--link` also lets the computer request approval. Check the computer name and both digits before approving. This requires a reachable device channel. Personal LAN access opens the viewer channel only.
+- **Open an encrypted conversation.** Follow Enable viewer identity, enter `adminToken` when prompted and confirm the backup warning. The registration field uses the token once. Keep a key-holding computer online during setup. Save a password-protected backup before clearing site data. Where browser identity is unavailable, use HTTPS or the local browser on the computer. Access credentials alone cannot recover encrypted history.
+- **Switch or exit.** Use Settings → General → Switch server or Exit in the device hub. Other tabs sharing that sign-in also exit. The server address is retained, and that login’s saved viewer and admin tokens are cleared. This keeps the local identity and encrypted history keys available for the next sign-in. To remove an identity, review the backup warning under Device first.
+- **Revoke a computer.** Use Device → Revoke and confirm. Check that it goes offline. This stops remote access for its current key and tokens. Local Pi stays running. Revoke does not delete past copies of data or keys.
+
+#### Choose where new sessions can start
+
+By default the project list includes the Pi Remote checkout and the folder picker can browse your home directory. To choose different folders, run these commands in the checkout. Replace the example path with an existing folder. For an existing installation, stop sharing and any separately running relay before applying the change.
+
+```sh
+npm run personal -- --plan --workspace="../My project"
+npm run personal -- --workspace="../My project"
+```
+
+- Each `--workspace` adds a folder to the **replacement list** for this command. Repeat it for up to eight folders. The browser can open their subfolders. Relative paths start at the checkout. Run the preview first.
+- Add `--projects-only` to allow starts only in the exact folders. With no `--workspace`, `npm run personal -- --projects-only` keeps the current project list and switches off folder browsing.
+- These settings govern folder browsing and remote launches. An already running Pi session, its tools and the session library have their own access. Keep viewer credentials private. The diagnostics report folder counts without exposing paths.
+
+The folder browser lets you switch roots. Large folders use pages of up to 500 entries. If a folder disappears, retry opens that same folder. You can also select a different root or return to the last folder.
+
+If a **tmux** session stays offline on first launch, look for a prompt on the computer running Pi. The web app can show an attach command for the exact session. Run it on that computer, check the folder and decide whether you trust it. In tmux, press `Ctrl+b`, release both keys, then press `d` to detach without stopping Pi. Check the conversation before sending a waiting draft again.
+
+**Working in two tabs.** An untouched editor can pick up the shared draft for the same conversation. If the tabs contain different edits, the page that detects the conflict keeps its version in that tab and displays a notice. Finish or copy that version before closing the tab, signing out or clearing local caches. If the browser reports an outage, queued texts wait for a fresh sign-in. Check the conversation before retrying a message whose delivery is uncertain.
+
+#### Stop or pause access
+
+Personal connections have no time limit. The older `--max-hours` option is accepted and ignored, including in existing startup scripts. The Mac login agent no longer sets a duration. Pairing codes and unanswered network requests still expire.
+
+Hidden Pi sessions also keep running after a reply by default. To reclaim memory when idle, use **Settings → General → Background execution → Idle auto-stop**. Choose **Never auto-stop** to disable a previous setting. An explicit `PI_REMOTE_IDLE_TIMEOUT_MINUTES` on the computer takes priority. Use `0` to disable that timer. Changing this preference does not close the relay or a terminal you opened yourself.
+
+| Intent | In the Pi Remote folder | Result |
+| --- | --- | --- |
+| Stop the current window | `node deploy/attach.cjs --stop` | Existing Pi processes stay offline until a new Pi starts or you resume |
+| Stay offline across launches | `node deploy/attach.cjs --pause` or `/pi-remote offline` in Pi | Pauses sharing for this profile, including other projects |
+| Allow automatic connections again | `node deploy/attach.cjs --resume` or `/pi-remote online` in Pi | Open Pi processes can reconnect. Manual mode still requires a foreground attach window |
+
+These controls apply to the selected Pi profile. They leave the local Pi processes running. Starting a foreground attach window explicitly also resumes access. A separate relay started outside the attach window stays under its owner's control.
+
+#### Find and repair a problem
+
+Run `npm run personal -- --diagnose` from this directory. It works before the first install, checks Pi in a temporary profile and examines the installed files, model selection, local configuration, startup state and both listeners. It does not start a service, send a prompt or upload a report. A saved default model does not guarantee that the provider will respond.
+
+1. If the check finds missing sources, a different Pi profile or inconsistent credentials, resolve those first. Preserve the original files. Never generate new credentials over an existing installation.
+2. For damaged dependencies, web assets or an outdated extension, run `npm run personal` and restart Pi. A stopped service is normal before starting Pi. Check for a manual pause if it stays offline.
+3. Run the diagnostic again. Send a short message in Pi and confirm a reply in the browser.
+
+For help, use `npm run --silent personal -- --diagnose --json` to print a summary. Exit code 1 means a blocking issue, 0 means no blocking issues. From the browser, use **Settings → About → Export diagnostics** or **Settings → Device → Diagnostics → Copy diagnostics**. Review the summary before sharing. Names, identifiers, paths, raw logs, credentials and message text are omitted. Local screens, raw log files and the detailed device command `node deploy/attach.cjs --doctor` can contain private information.
+
+#### Memory during long sessions
+
+If diagnostics report that recent messages exceed the cache target, close unused projects and check for storage warnings. Active conversations can continue. Pi Remote keeps unsaved data in memory and never enables transcript storage automatically. Keep the Pi session files on the computer. The relay cache is temporary.
+
+In `relay/config.json`, `cacheTotalMaxBytes` targets 96 MiB of recent message payloads across rooms, including preloaded history. The relay can reload durable inactive rooms and compress other messages in memory. Data with no safe replacement can exceed the target. Per-room limits and idle cleanup still apply. Set this target to `0` to disable aggregate management. Serialized replies have a separate 32 MiB cache (`snapshotCacheMaxBytes`, `0` disables reuse). These figures exclude other memory used by the process.
+
+#### Stored sessions and recovery
+
+Pi keeps its own session files on the computer. The relay keeps recent messages in memory by default. Reopen the session in Pi with `pi --continue` in the same project, or use `pi --resume` to choose one. Existing session names, device information, preferences and delivery receipts can still be stored on the relay.
+
+**If you chose a custom Pi history folder**, keep `PI_CODING_AGENT_SESSION_DIR` consistent across your terminal and launcher. That variable takes precedence over Pi's `sessionDir`. A relative `sessionDir` is resolved from the project folder. Add the project itself with `--workspace` so the device can find its history. For a shared directory outside the projects, set the location in your own global Pi settings. A setting inside a project cannot expand the device library to an unrelated folder.
+
+If reopening fails, confirm which file is open in Pi. Keep the original at its original path and store backup copies outside the active history folder. When two files have the same session ID, Pi Remote may ask you to resolve the ambiguity. Preserve both files until you have checked them.
+
+If you need a separate disk copy of the messages, set `persistTranscripts` to `true` in `relay/config.json` and restart the relay. Check for a `PI_REMOTE_PERSIST_TRANSCRIPTS` override. Protect the data directory and keep the original Pi files. The relay maintains a copy of the current branch, with a default 256 MiB file budget per session and a separate retention policy. The browser normally loads up to 10,000 recent messages or 24 MiB. A short view alone does not mean the original is gone.
+
+- **Delivery records or settings are waiting for storage.** Run `npm run personal -- --diagnose`. Keep Pi open while checking free space and write access. If storage remains unavailable at shutdown the relay exits with an error identifying any unsaved tables. Check pending cancellations and messages in Pi after restart.
+- **Delivery records are unavailable.** Check the conversation on your computer before sending the same message again. Pi keeps a small recovery copy of recent receipts while it is running. The warning clears when the relay can verify and save them. Check disk space, folder access and any sync client that might replace files while the relay runs. Stop the relay before restoring a backup.
+- **Changing the personal account.** Only the configured profile runs its timers. Stop the relay before changing configuration and keep the original account and data directories together. Include the hidden `.pi-remote-profile.json` and `.profiles/` entries in backups. A different profile uses its own transcript directory. Switching back restores the original data and normal missed-run rules apply. A device registered under a different profile cannot join the current one. Check the account before pairing again. If old files have several possible owners the relay leaves them in place. Check the originals in Pi before any migration.
+- **The relay history file changed or is missing.** Keep Pi open. Pause any file sync on the relay computer. Preserve both versions. If a sync client temporarily moved the original, let it return to its original path and wait for the warning to clear. Check the latest reply in Pi before closing anything. If the warning stays, save a copy of your work in Pi first. Pending messages have a bounded memory buffer and may be lost on shutdown. Stop the relay before restoring a backup. Only one writer should manage the relay data directory.
+- **Saving is delayed.** Check free space and write access for the relay account. Keep Pi running while the relay retries. An interrupted write can lose unflushed data. If the retry buffer fills, confirm the missing messages in Pi.
+- **Saving is paused.** Stop the relay before repairing its files. Back up the entire affected directory, including numbered segments. Check the disk and restore missing or damaged files from a verified copy. Restart the relay and reopen the original in Pi. The updated extension can refresh the live view while preserving damaged files. It does not repair missing records on disk.
+- **Session at its storage limit.** New replies still reach live viewers. Keep the session in Pi. Start another session or check free space and review `persistMaxRoomBytes` before restarting. Raising the limit does not recover omitted records by itself.
+
+#### Preview, hide or delete a session
+
+Select an unloaded session to read a preview without starting Pi. Updated clients request the selected preview on demand. Large histories show recent messages and the number omitted. The original Pi file keeps the full conversation and its branches.
+
+| Action | What happens | How to reverse it |
+| --- | --- | --- |
+| Archive | Moves a row to Archive in this browser. Pi and scheduled messages keep running. | Open Archive and choose Unarchive. On a phone, open More first. If automatic archiving is enabled, its interval starts again for this row. |
+| Remove from this browser | With **Also delete history when deleting a session** turned off, only the list changes. | In **Settings → Data & privacy**, choose **Show hidden sessions** for this device. |
+| Delete the source file | With that setting on, close the target session in Pi first. Check the device, the Trash warning and the number of scheduled messages in the dialog. Deletion cancels those schedules and clears the relay copy. Updated browsers also clear that session’s drafts and queued sends. | If the device moved the file to Trash, restore it to the same project and allow a directory scan. A direct deletion requires your own backup. Restoring the file does not recreate canceled schedules or old queued sends. |
+
+If a Trash move fails, check the file on the device. An incomplete directory scan retains earlier entries. **Relay cleanup is pending** means the device has confirmed removal. Check disk space and permissions on the relay. It retries its own cleanup, including after restart when it saved the pending record. Keep `pending-removals.json` with the account files and avoid sending another delete. Copies in backups or in the system Trash follow your own retention policy.
+
+#### A viewer falls behind
+
+The browser may skip intermediate updates on a slow connection. It can catch up on the current response without reloading the session. Very large previews show only part of the text. A stalled viewer reconnects independently. Other viewers and Pi can keep working. If the result of an action is unclear, check it in Pi before repeating it.
+
+The default soft threshold is 1 MiB of buffered data per viewer (`viewerLagBytes`). At the 64 MiB send limit (`viewerMaxBufferBytes`), essential replies can wait in order for up to 3.5 seconds without progress. They have a separate queue of up to 4 MiB or 96 frames per viewer and 32 MiB across viewers. The relay also tracks outstanding sends across viewers, up to 128 MiB at the default settings. The process also needs memory for other work. A snapshot that cannot fit keeps the newest whole messages. Open the session in Pi to see omitted history. Run `npm run personal -- --diagnose` within five minutes to check for stalled viewers or oversized replies.
+
+#### Check a running setup
+
+Run `npm run personal -- --status` to check this installation without starting anything. It verifies both local ports, the served page and its JavaScript entry, the attach window and any extra LAN listener. A stopped system is normal before the first launch. Use `--check` for a deeper check of installed files.
+
+- If a port is busy or belongs to another installation, leave that service running and select two available ports in this copy. If your older Pi Remote relay is still running, close Pi, use `node deploy/attach.cjs --stop` and stop any separately started relay from the matching checkout. Run `npm run personal` and reopen Pi.
+- For a missing or damaged page, run `npm run personal` and reload. The relay and Pi can keep working during the web repair. A changed viewer token may require signing in again.
+
+#### Connect a phone on trusted Wi-Fi
+
+Run `npm run personal` first. Close Pi, run `node deploy/attach.cjs --stop` and stop any separately started relay. In the Pi Remote directory run `npm run personal -- --lan`. If multiple private addresses are available, choose the trusted one explicitly, for example `npm run personal -- --lan=192.168.1.15`. Start Pi again, then open **Add controller device** on the computer or run `npm run qr`. A phone on the same network can scan the code. If scanning fails, check the firewall and Wi-Fi client isolation.
+
+- Only the viewer listens on the selected additional address. Device connections stay on loopback. LAN uses unencrypted HTTP. Keep the join code private because it contains a reusable viewer token. To display only an address use `npm run qr -- --url-only`.
+- Use `npm run personal -- --local-only` to withdraw that listener, including its connected phones, while keeping the local session. Allow a few seconds. This does not rotate credentials. Stop any separate tunnel or public proxy yourself. Stop an older relay that listens on all interfaces before changing it.
+- If the address disappears or the extra port is busy, local access stays available. After a network change, stop the relay and select the address again. Access is tied to an IP, so disable it before leaving a trusted network.
+- For a second installation or busy ports, while stopped run `npm run personal -- --ports=7101,7102` to set the device and viewer ports together. Reopen the printed viewer address. Your browser may ask for the viewer token again.
+
+#### Moving an installation or keeping two copies
+
+- For a second independent setup, set `PI_CODING_AGENT_DIR` to a separate absolute directory before installation and in every terminal that runs Pi. Use separate local and viewer ports if both run at once. Pi history, extension settings, logs and attach state follow the selected profile. Set `PI_CODING_AGENT_SESSION_DIR` separately if you previously overrode session storage.
+- To move an existing installation on the same computer, close Pi, run `node deploy/attach.cjs --stop` and stop any separate relay. Back up your files. Move the whole directory, including hidden files, `.env`, `relay/config.json`, `data/` and `.personal-web/`. Keep the same Pi profile. In the new directory run `npm run personal -- --relocate`, then `npm run personal -- --check`. Start Pi again.
+- Relocation updates the Pi pointer and absolute configuration paths inside the old installation. It preserves keys, opt-outs, external directories and the contents of session files. It requires the old directory to be gone. If interrupted, rerun the relocation command. Keep any `.pi-remote-*.pending` recovery files private. After manual edits, save both versions before reconciling them.
+- If setup reports a conflict, check the named environment variable or the separate `pi-remote.env` under your Pi profile. A personal install needs the same identity and server in both Pi and the relay. Back up any existing profile before changing it.
+
+#### Web updates and recovery
+
+- After updating this checkout run `npm run personal`. To request a fresh build use `npm run personal -- --rebuild`. If local build dependencies need replacing, the installer can use a separate directory to preserve developer packages.
+- For this web build, npm installs the development tools, platform-specific packages and local command links. Your npm settings stay unchanged. If an existing compiler fails, setup can retry once in a temporary directory. With an empty cache, reconnect to the npm registry and rerun the command. Keep your lockfile and any local packages.
+- Leave `.personal-web/` in place. It contains verified web builds outside the served directory. If an update stops midway, run the same setup command again. For manual edits made after a crash, save your version of the affected file before retrying.
+- To restore the previous web release run `npm run personal -- --rollback-web`, then refresh open pages. This only changes the web app. It preserves the relay, Pi, credentials, conversations and unrelated files in `web/`. The restored version stays selected across ordinary reruns until the web sources change or you use `--rebuild`.
+- The current and previous releases are kept so older pages can open settings during an upgrade. A tab older than that may need a reload. Save any unsent draft before refreshing.
+
+#### Update Pi and the device launcher
+
+- **Choose the right Pi.** If several copies are installed, set `PI_REMOTE_PI_BIN` in `.env` to the executable you want. A relative path starts in the directory containing `.env`. A nonempty file value wins over the same environment variable. A path set only in the shell starts in its working directory. Run `npm run personal -- --plan` to verify the version. Use that executable when you start Pi yourself.
+- **Check the target.** In **Settings → Devices**, select the computer and check its version. The Pi update targets the detected global npm installation, including a custom prefix. If the available version changes after confirmation, check the new version before trying again. Host restart and component updates require a supervised launcher.
+- **Keep your work.** Finish active requests and answer prompts before restarting. Pi Remote restarts the Pi processes it manages. It can follow a change of session within the same Pi process. If a tmux session also contains other panes, restart Pi manually in its pane. If installation succeeded but a restart failed, check the reported counts and restart only the affected Pi. A terminal you opened yourself remains under your control.
+- **A session cannot be verified.** For sessions managed by the current extension, the launcher checks the history file before stopping Pi. Restore access to the original folder and retry. If multiple files have the same ID, keep copies of both and check which one belongs to this project. On Pi 0.76 or later a verified empty session can reopen with its original ID even before the first message creates a history file. Older launchers without session markers may open a new session in the same directory.
+- **Recover an interrupted device update.** Keep `.pi-remote-device.pending` private. Let any active update finish. With the original profile, start the same attach command again or run `npm run personal` in a full checkout. A complete update is retained. Partial changes are rolled back unless you independently edited the same files. In that case, save the current copies and compare them to `component-backup/` in the device state directory before retrying. Existing local logs can contain private information.
+
+### Manual setup with LAN access
+
+For a separate fresh installation that accepts phones on your trusted LAN, follow these steps. The viewer port is reachable by other devices. Keep viewer credentials private and use a trusted connection.
 
 **1. Initialize local config once (macOS / Linux / Windows):**
 
 ```bash
 npm install
+npm --prefix ui install
+npm --prefix ui run build
 node deploy/setup.cjs --local   # generates relay/config.json (3 random tokens) + local .env (mode 0600)
 ```
 
@@ -170,15 +324,61 @@ pi                              # run pi directly in any terminal/folder — aut
 
 For production server deployment (systemd, reverse proxy, token management, troubleshooting), see [deploy/README.md](deploy/README.md) or [deploy/docker/README.md](deploy/docker/README.md) (including the Docker `tunnel` profile & QR join flow).
 
+The [Docker template](deploy/docker/README.md) keeps both ports on this computer. Existing Compose files without `PI_REMOTE_VIEWER_BIND` retain their all-interface viewer binding. See [backup and recovery](deploy/docker/README.md#back-up-and-restore) before upgrading.
+
+### Tailscale private-network mode
+
+If your devices share a Tailscale tailnet, you can keep both relay ports on `127.0.0.1` with zero public ports and let Tailscale handle WireGuard encryption plus trusted HTTPS (browser and mobile voice input work out of the box):
+
+```bash
+# Generate a Tailscale-ready personal relay config (loopback + allowLegacyLocal=false)
+node deploy/setup.cjs --local --tailscale
+
+# Or start Docker with the Tailscale overlay (from deploy/docker)
+docker compose -f docker-compose.yml -f docker-compose.tailscale.yml up -d
+
+# Expose HTTPS privately over your tailnet only
+tailscale serve --bg https / http://127.0.0.1:7002
+```
+
+- For cross-machine `pi` hosts over Tailscale, set `"localHost": "tailscale"` (or `PI_REMOTE_LOCAL_HOST=tailscale`) in `relay/config.json` to bind port `7001` only to the detected `100.64.0.0/10` address. `viewerHost: "tailscale"` works the same way.
+- `npm run qr` and `npm run personal -- --diagnose` detect `tailscale serve` and warn if public Funnel is enabled (read-only; never prints hostnames/IPs in diagnostics). Tailscale addresses stay separate from plain LAN QR candidates.
+- Private team mode (`8443`) supports the same pattern via `"deploymentMode": "tailscale"` in `<team-data-dir>/config.json` (see [team/config.example.json](team/config.example.json)) and `tailscale serve --bg https / http://127.0.0.1:8443`.
+
+---
+
+## Sending and scheduling messages
+
+- **First message.** Select the computer, workspace and model. Pi Remote waits for the computer to identify the new session and confirm the requested model, reasoning level and any Ask only tool restrictions. Opening an existing session places your text in its draft. If a setting is rejected, review the message and settings before trying again. Keep the web app and Pi extension up to date together so the computer can recheck queued messages.
+- **Draft recovery.** While a new session is starting, this tab keeps a recovery copy of the submitted text. After a reload, return to New session to review it. Once a session opens, look in that session. Restoring text never sends it automatically.
+- **Working on two screens.** If another screen saves a queued edit first, choose **Use new** to load it or **Use mine** to save your version. Retrying a failed image message uses its original images and leaves other draft text alone. If an image is unavailable, attach it again.
+- **Delivery status.** Pi can accept a message while it is busy. The queue shows the editable device copy once, even when the browser is still waiting for its receipt. If delivery is unconfirmed, check the session history first. **Retry** opens a review. **Back** keeps the message for later. **Send again** starts a new request that may repeat a task and incur another model charge. Removing a local entry cannot withdraw a request that already reached Pi.
+- **One-time messages.** The form shows your local time zone. A skipped clock time cannot be scheduled. For a repeated time, pick the UTC offset. The relay can deliver up to 15 minutes late if the host returns. An earlier expiry closes that window. For an unconfirmed result, check the original conversation before sending again.
+- **Pending.** On the phone home screen or desktop sidebar, open Pending to review questions, errors and unread results. Loading a background tab preserves unread results on updated clients. A visible reply at the bottom of the conversation marks that turn read across devices. A failed clear leaves the reminder available to retry.
+- **Task lists.** Large lists show up to 120 rows around the active step. The progress count covers the entire list. Protected sessions share task numbers and coarse status only. Check the original names in Pi.
+- **Recurring messages.** While a previous run waits for delivery, the relay skips missed intervals. Ten minutes without confirmation stops the timer. A late receipt can correct the outcome without restarting it. Stopping the timer prevents future runs. To withdraw a run that is already queued, cancel that item on the device queue as well.
+- **Recovering timers.** If a schedule table cannot be read safely, the relay pauses that account’s timers and retries automatically. Keep the original files. To restore a known-good copy, pause the relay first and keep the account directory together, including any `schedules.handoff` file. It contains temporary random identifiers for a batch of due messages. After an interruption, review any unconfirmed sends in Pi. The same pause applies while the relay checks session deletion records. This protects all rows in a shared schedule file until their destinations can be verified.
+- **Session copies.** New offline sends and schedules follow the target account, device and session. Old schedules without a device binding still match by room. Review those timers before opening a copied session on another device. Separate installations without a device ID share the same “Unregistered device” identity.
+- **Offline text.** Each session can queue 50 messages for the same server, account and device. The browser saves them in IndexedDB for this login. Tabs sharing the login send them in saved order when the selected session is available again. A message keeps its original delivery mode. If a message is **not queued**, it remains in the input box. Check browser storage and send it manually when ready.
+- **Upgrading.** Older messages with a known destination migrate on sign-in. For an item without a device, check the current computer and its history, then use **Retry** or **Cancel**. An unreadable old queue is left intact. Finish pending work before changing versions, switching servers or clearing site data.
+- **Local data.** Text drafts use local storage and can remain after logout. Image drafts use tab session storage for up to ten sessions. Offline messages with images stay in the composer. Logging out discards this login's queue. If storage is unavailable, a later login can finish cleanup. A failed cancellation keeps a message ID as a precaution. Keep that tab open and check the queue when storage is available again. Use a separate browser profile on a shared computer.
+- **Scheduled text.** The relay stores the full plaintext prompt in the account's `schedules.json` to run it later. Lists show a preview. Finished tasks are retained for up to 24 hours before cleanup. The relay checks for an encrypted session or a policy that disallows plaintext both when scheduling and when the task is due.
+
 ---
 
 ## Security Model
 
+The following settings cover the personal relay. The [team service](DOC/90-private-team-mode.md) uses separate credentials, storage and text-only Pi workers. Its shared history and selected file snapshots are readable by the server operator.
+
+- **Delivery receipts.** Even with transcript storage off, the relay keeps up to 200 recent message IDs, outcomes and timestamps per account, device and session in `data/accounts/<account>/receipts/`. Before forwarding a message with a client ID it stores a digest of the scoped ID and a timestamp in a separate `.sends` file. The check covers the last ten minutes and holds up to 4,096 IDs per session. A full table or a write error prevents new forwards. These files omit message text. Old files are swept at startup and every minute. Deleting the session clears both kinds of records.
 - **Separated credentials**: Local extension channel (7001) and viewer channel (7002) use distinct tokens (plus optional Ed25519 device key auth & QR pairing). Secrets and `.env` files are gitignored.
 - **Strict path jail & ephemeral-only file relay**: `get_file` is strictly confined to the session's `cwd` (blocking `..` traversal and symlink escapes). The relay's 5-minute file cache stays strictly in memory, is never written to disk, expires automatically after 5 minutes, and is completely bypassed for E2EE encrypted rooms.
 - **Connection gating**: A device is only reachable while its attach window / extension is running.
-- **Local shell toggles**: Remote bash and interactive PTY shell can be disabled locally via `PI_REMOTE_ALLOW_BASH=0` or `PI_REMOTE_DISABLE_SHELL=1`.
-- **Single-user self-hosted design**: Anyone holding your viewer token can interact with your sessions; always protect public access with a private network, Cloudflare Tunnel, or TLS reverse proxy.
+- **Server-only config templates**: Complete operator settings live in [relay/config.example.json](relay/config.example.json) (copied to `relay/config.json`) and [team/config.example.json](team/config.example.json) (`<team-data-dir>/config.json`, or `--config`). Web, iOS, and Android clients cannot override these server settings.
+- **Optional permission & execution policies (convenient personal defaults)**: Personal mode keeps daily use friction-free by default (`adminToken` optional, `requireAdminForCommands=false`, `requireAdminForStt=false`, `allowRemoteBash=true`, `allowRemoteShell=true`; team mode `requireAdminProof=false`). Operators who want stricter separation can enable those flags directly in server config or environment variables.
+- **HTTP security headers & CSP**: Static responses, `/healthz`, and `/api/stt/*` emit `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`; static pages use SHA-256 `script-src` hashes for `index.html` inline bootstrap scripts (with optional `cspConnectSrc` / `cspExtraConnectSrc` and `securityHeaders: false` opt-out).
+- **Local shell & `ask_user` toggles**: Disable remote bash with `PI_REMOTE_ALLOW_BASH=0`, interactive PTY shell with `PI_REMOTE_ALLOW_SHELL=0`, or both with `PI_REMOTE_DISABLE_SHELL=1`. Set `PI_REMOTE_ASK_USER=0` to skip registering `ask_user` so a host extension such as `pi-ask-user` stays authoritative (see `.env.example` for the `ctx.ui.custom()` fallback note).
+- **Single-user self-hosted design**: Anyone holding your viewer token can interact with your sessions; always protect remote access with Tailscale, a private network, Cloudflare Tunnel, or a TLS reverse proxy.
 
 ---
 
@@ -193,6 +393,7 @@ npm run check:extension    # verify extension bundle is up to date
 npm run check:js           # static syntax & reference guard for relay/deploy/scripts
 npm run check:tests        # verify all test files are registered
 npm run test:i18n          # verify 6-language i18n parity
+npm --prefix ui run test:queue  # production browser tests with Playwright Chromium
 npm test                   # run full unit & protocol test suite
 cd ui && npx tsc -b && npm run build
 ```
@@ -216,6 +417,9 @@ If you find Pi-Remote helpful, feel free to star the repo, share ideas in Issues
 ## Documentation
 
 - Deployment & troubleshooting: [deploy/README.md](deploy/README.md)
+- Docker Compose deployment: [deploy/docker/README.md](deploy/docker/README.md)
+- Server-only relay config template: [relay/config.example.json](relay/config.example.json)
+- Private team mode & config template: [DOC/90-private-team-mode.md](DOC/90-private-team-mode.md), [team/config.example.json](team/config.example.json)
 - UI development: [ui/README.md](ui/README.md)
 - Sync protocol & command specs: [readyUI/data-interface.md](readyUI/data-interface.md)
 - Terminal vs. remote capability inventory: [readyUI/pi-interface-inventory.md](readyUI/pi-interface-inventory.md)

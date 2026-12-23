@@ -604,6 +604,17 @@ public class PiSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     deinit {
+        let timer = wavMeterTimer
+        wavMeterTimer = nil
+        if let timer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                DispatchQueue.main.async {
+                    timer.invalidate()
+                }
+            }
+        }
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -641,8 +652,30 @@ public class PiSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    static func resolveSpeechLocaleIdentifier(_ raw: String?, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        let explicit = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !explicit.isEmpty {
+            return explicit
+        }
+        for candidate in preferredLanguages {
+            let normalized = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let primary = normalized.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
+            switch primary {
+            case "zh": return "zh-CN"
+            case "ja": return "ja-JP"
+            case "ko": return "ko-KR"
+            case "es": return "es-ES"
+            case "fr": return "fr-FR"
+            case "en": return "en-US"
+            default: continue
+            }
+        }
+        return "en-US"
+    }
+
     @objc func isAvailable(_ call: CAPPluginCall) {
-        let speechReady = SFSpeechRecognizer()?.isAvailable ?? false
+        let locale = Locale(identifier: Self.resolveSpeechLocaleIdentifier(nil))
+        let speechReady = (SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer())?.isAvailable ?? false
         call.resolve([
             "available": speechReady,
             "wavRecorder": true,
@@ -650,7 +683,7 @@ public class PiSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func start(_ call: CAPPluginCall) {
-        let lang = call.getString("lang") ?? "zh-CN"
+        let lang = call.getString("lang")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         SFSpeechRecognizer.requestAuthorization { [weak self] speechStatus in
             guard let self else {
                 call.resolve(["ok": false, "error": "unavailable"])
@@ -881,7 +914,7 @@ public class PiSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         sessionToken += 1
         let activeToken = sessionToken
 
-        let locale = Locale(identifier: lang.isEmpty ? "zh-CN" : lang)
+        let locale = Locale(identifier: Self.resolveSpeechLocaleIdentifier(lang))
         guard let speechRecognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(),
               speechRecognizer.isAvailable else {
             call.resolve(["ok": false, "error": "service-not-allowed"])
@@ -911,9 +944,8 @@ public class PiSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self else { return }
-            self.recognitionRequest?.append(buffer)
-            self.emitAudioLevelIfDue(buffer: buffer, token: activeToken)
+            request.append(buffer)
+            self?.emitAudioLevelIfDue(buffer: buffer, token: activeToken)
         }
 
         audioEngine.prepare()

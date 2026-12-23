@@ -57,7 +57,28 @@ The local host only makes outbound connections: port `7001` accepts only `role=l
 **Actual setting on the current deployment** (since 2026-10-09): devices connect to `IP:7001` over the public internet, so `/etc/pi-remote.env` explicitly sets `PI_REMOTE_LOCAL_HOST=0.0.0.0` -- an intentional override of the loopback default, restricted via `localToken` and security group rules. To revert to the default, switch the local host to an SSH tunnel (`PI_REMOTE_RELAY=ws://127.0.0.1:7001`) first, then remove that line from the env file.
 **Known pitfall**: changing only the code default without updating the server env file causes `7001` to listen only on loopback and leaves devices stuck reconnecting. After changing the bind address, always verify `ss -ltn | grep 7001` and confirm devices are online.
 
-### 1.2 Personal LAN Usage (TLS Context -- Not Required Here)
+### 1.2 Tailscale Private-Network Mode (Recommended for Remote Personal & Team Access)
+
+Tailscale encrypts traffic with WireGuard and `tailscale serve` terminates trusted HTTPS certificates automatically — no public ports, no third-party tunnel decryption, and browser/mobile voice recording works out of the box over HTTPS:
+
+```sh
+# Option A: generate a Tailscale-ready personal relay config (loopback + allowLegacyLocal=false)
+node deploy/setup.cjs --local --tailscale
+
+# Or enable in an existing relay/config.json (server-only settings; frontends cannot modify them):
+#   "deploymentMode": "tailscale"
+#   "publicUrl": "https://<machine>.<tailnet>.ts.net"
+# (env override: PI_REMOTE_MODE=tailscale)
+
+# Expose the loopback viewer port over your tailnet only (never funnel publicly):
+tailscale serve --bg https / http://127.0.0.1:7002
+```
+
+- Both personal (`7001`/`7002`) and private team (`8443`) services can stay strictly on `127.0.0.1`. For team mode, set `"deploymentMode": "tailscale"` and `"publicOrigin": "https://<machine>.<tailnet>.ts.net"` in `<team-data-dir>/config.json` (see `team/config.example.json`) and run `tailscale serve --bg https / http://127.0.0.1:8443`.
+- For cross-machine `7001` connections, forward `127.0.0.1:7001` over an SSH tunnel or private Tailscale TCP forward rather than binding `0.0.0.0`.
+- **Complete server-only settings templates**: see `relay/config.example.json` (personal relay) and `team/config.example.json` (private team server). In personal mode, convenience defaults stay enabled (`requireAdminForCommands=false`, `requireAdminForStt=false`, `allowRemoteBash=true`, `allowRemoteShell=true`, `adminToken` optional); operators who want stricter separation can enable those flags directly in server config without changing any frontend code.
+
+### 1.3 Personal LAN Usage (TLS Context -- Not Required Here)
 
 - When the relay and phone/laptop share a trusted home LAN, `http://<lan-ip>:7002` works directly; however, plaintext `ws` exposes `viewerToken`, session contents, and remote commands to anyone sniffing the same Layer-2 network. Public Wi-Fi, shared housing networks, and untrusted routers should not be treated as trusted LANs.
 - LAN-only does not eliminate risk: `viewerToken` allows prompting a tool-enabled `pi`. Never port-forward `7002` on your router. For cross-network personal access, prefer WireGuard, Tailscale, or SSH tunneling so transport encryption is handled at the link layer with no relay/UI changes.
@@ -150,15 +171,9 @@ Wait until `deploy-relay.ps1` succeeds before running `enable` and the loopback 
 
 ### 3.1 Docker Deployment (Optional Alternative to systemd)
 
-If you prefer not to install a systemd unit, run the relay with Docker Compose:
+Use the [Docker Compose guide](docker/README.md) to create the local configuration, build the relay and check its health. The new template binds both ports to loopback. Set `PI_REMOTE_VIEWER_BIND` to your computer's private IPv4 address for a trusted LAN. Existing configurations without this setting retain the earlier all-interface viewer binding.
 
-```bash
-cd deploy/docker
-cp .env.example .env   # fill in the three tokens
-docker compose up -d
-```
-
-Data lives in the named volume `pi-remote-data` (`/app/data` inside the container). Upgrades run a read-only check before rebuilding and restarting in place; see [docker/README.md](docker/README.md) for ports, backup/restore, upgrades, and rollbacks. Never mix the two data directories: stop the old process before copying `data/` when migrating between systemd and Docker, and never run two relays against the same data directory.
+The relay's data lives at `/app/data`. Follow the [backup and recovery instructions](docker/README.md#back-up-and-restore) to archive the volume actually mounted by Compose and check a restored copy before switching.
 
 ## 4. Day-to-Day Three Commands (PowerShell; macOS / Linux in 4.1)
 
@@ -412,6 +427,16 @@ End-to-end `relayRestart` requires `E2E_RELAY_RESTART` pointing to a command tha
 - The default env stays repo-root `.env` for compatibility, printing the source and safety reminder at startup.
 - **Non-localhost relays exit before connecting (exit 2)** unless `--allow-remote` is passed explicitly (which prints a prominent warning). The guard covers `attach`, `--pair`, and `--doctor` (`--doctor` only warns because it does an unauthenticated TCP probe).
 - Guard self-test (no live connection): `node --test test/deploy-attach-guard.test.mjs`.
+
+### 10.2 Personal maintenance and recovery
+
+A personal connection has no scheduled stop. `--max-hours` is ignored for compatibility. Background Pi workers also stay open by default. Set `PI_REMOTE_IDLE_TIMEOUT_MINUTES=0` if an existing installation explicitly enables idle cleanup. For a profile-wide pause use `node deploy/attach.cjs --pause` and restore access with `--resume`. A separate service manager may have its own restart policy.
+
+For several installed copies of Pi, set `PI_REMOTE_PI_BIN` to the intended executable in the chosen environment file. Relative values resolve beside that file. The launcher, doctor, personal setup and updater use the selected copy. Reopen the launcher after changing the selection. In a full checkout run `npm run personal -- --diagnose` to check the installation. A standalone device kit uses `node deploy/attach.cjs --doctor` with its own `--env` path.
+
+Keep the whole device kit together, including the protocol copies, relay support modules, `deploy/lib/attach-paths.cjs` and `deploy/lib/launch-values.sh`. The supervisor handles exit code 75 for a requested restart. An update verifies the release archive and checks the combined runtime before writing. The private `.pi-remote-device.pending` record covers the changed runtime files, installed extension and restart marker. After an interruption, rerun the original attach command with the same environment and Pi profile. Preserve both the current files and the device's `component-backup/` directory if an independent edit blocks recovery. Do not publish the recovery record or logs.
+
+A device package updates the launcher and extension. A full checkout uses `npm run personal` to build and verify the web app. `--rollback-web` restores the earlier web build only. It has no effect on the device package or Pi installation.
 
 ## 11. Security Boundaries
 

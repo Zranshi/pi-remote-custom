@@ -386,6 +386,14 @@ test("Android 16 Live Updates / Fluid Cloud produces 4-state English capsules, 3
   assert.equal(midTasks.allComplete, false);
   assert.ok(midTasks.progress > 40 && midTasks.progress < 60);
 
+  const preview = selectThreeTaskNodes([
+    { id: "159", content: "Saved", status: "completed" },
+    { id: "160", content: "Syncing", status: "in_progress" },
+  ], { total: 160, completed: 159 });
+  assert.deepEqual([preview.completed, preview.total, preview.allComplete], [159, 160, false]);
+  assert.ok(preview.lines.includes("▸ Syncing"));
+  assert.ok(preview.progress >= 95 && preview.progress < 100);
+
   // Start of task list (0 completed -> active + next 2 pending)
   const startTasks = selectThreeTaskNodes([
     { id: "1", content: "Inspect logs", status: "in_progress" },
@@ -871,6 +879,63 @@ test("Android native v2.3 optimizations: PiSpeech voice input, PiHaptics linear-
   assert.match(speechJava, /@CapacitorPlugin\([\s\S]*?name = "PiSpeech"/);
   assert.match(speechJava, /Manifest\.permission\.RECORD_AUDIO/);
   assert.match(speechJava, /SpeechRecognizer\.isRecognitionAvailable/);
+  assert.doesNotMatch(speechJava, /\? "en-US" : rawLang\.trim\(\)/);
+  assert.doesNotMatch(speechJava, /getString\("lang", "zh-CN"\)/);
+  const resolveLangMatch = speechJava.match(
+    /static String resolveLanguageTag\(@Nullable String rawLang\)\s*\{([\s\S]*?)\n    \}/,
+  );
+  assert.ok(resolveLangMatch, "PiSpeechPlugin.java must define resolveLanguageTag");
+  const resolveLangBody = resolveLangMatch[1];
+  assert.match(resolveLangBody, /String trimmed = rawLang\.trim\(\);/);
+  assert.match(resolveLangBody, /if \(!trimmed\.isEmpty\(\)\)\s*\{\s*return trimmed;\s*\}/);
+  assert.match(resolveLangBody, /return defaultLocaleTag\(\);/);
+
+  const matchLocaleMatch = speechJava.match(
+    /static String matchLocaleTag\(@Nullable Locale locale\)\s*\{([\s\S]*?)\n    \}/,
+  );
+  assert.ok(matchLocaleMatch, "PiSpeechPlugin.java must define matchLocaleTag");
+  const matchLocaleBody = matchLocaleMatch[1];
+  assert.match(matchLocaleBody, /lang\.toLowerCase\(Locale\.ROOT\)/);
+  assert.match(matchLocaleBody, /c == '-' \|\| c == '_'/);
+  assert.doesNotMatch(matchLocaleBody, /startsWith\(/, "matchLocaleTag must use exact primary subtag equality, not startsWith");
+  for (const [code, tag] of [
+    ["zh", "zh-CN"],
+    ["ja", "ja-JP"],
+    ["ko", "ko-KR"],
+    ["es", "es-ES"],
+    ["fr", "fr-FR"],
+    ["en", "en-US"],
+  ]) {
+    assert.match(
+      matchLocaleBody,
+      new RegExp(`primary\\.equals\\("${code}"\\)\\)\\s*return\\s*"${tag}"`),
+      `matchLocaleTag must map exact ${code} -> ${tag}`,
+    );
+  }
+  assert.match(matchLocaleBody, /return null;\s*$/);
+
+  const defaultLocaleMatch = speechJava.match(
+    /static String defaultLocaleTag\(\)\s*\{([\s\S]*?)\n    \}/,
+  );
+  assert.ok(defaultLocaleMatch, "PiSpeechPlugin.java must define defaultLocaleTag");
+  const defaultLocaleBody = defaultLocaleMatch[1];
+  assert.match(defaultLocaleBody, /Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.N/);
+  assert.match(defaultLocaleBody, /LocaleList\.getDefault\(\)/);
+  assert.match(defaultLocaleBody, /matchLocaleTag\(list\.get\(i\)\)/);
+  assert.match(defaultLocaleBody, /matchLocaleTag\(Locale\.getDefault\(\)\)/);
+  assert.match(defaultLocaleBody, /return matched != null \? matched : "en-US";\s*$/);
+
+  for (const [label, pattern] of [
+    ["start", /public void start\(PluginCall call\)[\s\S]*?String lang = resolveLanguageTag\(call\.getString\("lang"\)\);/],
+    ["onMicPermissionResult", /private void onMicPermissionResult\(PluginCall call\)[\s\S]*?String lang = resolveLanguageTag\(call\.getString\("lang"\)\);/],
+    ["beginRecognition", /private void beginRecognition\(@Nullable String rawLang, PluginCall call\)[\s\S]*?String locale = resolveLanguageTag\(rawLang\);/],
+  ]) {
+    assert.match(speechJava, pattern, `${label} must route lang through resolveLanguageTag(...)`);
+  }
+  assert.match(speechJava, /private void releaseAudioHardwareForToken\(int expectedToken\)/);
+  assert.match(speechJava, /if \(recordToken != expectedToken\) return;/);
+  assert.match(speechJava, /releaseAudioHardwareForToken\(stopToken\)/);
+  assert.match(speechJava, /releaseAudioHardwareForToken\(autoStopToken\)/);
   assert.match(speechJava, /isOnDeviceRecognitionAvailable/);
   assert.match(speechJava, /notifyListeners\("result"/);
   assert.match(speechJava, /notifyListeners\("level"/);
@@ -888,6 +953,8 @@ test("Android native v2.3 optimizations: PiSpeech voice input, PiHaptics linear-
   assert.match(hapticsJava, /VibrationEffect\.EFFECT_HEAVY_CLICK/);
   assert.match(hapticsJava, /VibrationEffect\.EFFECT_DOUBLE_CLICK/);
   assert.match(hapticsJava, /HAPTIC_FEEDBACK_ENABLED/);
+  assert.match(hapticsJava, /rawStyle\.trim\(\)\.toUpperCase\(Locale\.ROOT\)/);
+  assert.match(hapticsJava, /rawType\.trim\(\)\.toUpperCase\(Locale\.ROOT\)/);
 
   const liveServiceJava = fs.readFileSync(
     path.join(ROOT, "android", "app", "src", "main", "java", "com", "piremote", "app", "LiveUpdateService.java"),
@@ -895,6 +962,7 @@ test("Android native v2.3 optimizations: PiSpeech voice input, PiHaptics linear-
   );
   assert.match(liveServiceJava, /ellipsizeMiddlePath/);
   assert.match(liveServiceJava, /head \+ "…" \+ tail/);
+  assert.match(liveServiceJava, /raw\.trim\(\)\.toLowerCase\(Locale\.ROOT\)/);
 
   const brandJava = fs.readFileSync(
     path.join(ROOT, "android", "app", "src", "main", "java", "com", "piremote", "app", "ProviderBrandBitmap.java"),
@@ -1072,4 +1140,185 @@ test("Android native v2.3 optimizations: PiSpeech voice input, PiHaptics linear-
   );
   assert.match(holdConfirmSrc, /onContextMenu=\{/);
   assert.match(holdConfirmSrc, /\btouch-none\b/);
+});
+
+test("login binds a token to one normalized address, including protocol, port and path", async () => {
+  const { changeRelayAddress, looksLikeViewerToken } = await import("../ui/src/relay/loginForm.ts");
+  const initial = "wss://example.test/one/";
+  for (const same of ["example.test/one", "https://EXAMPLE.TEST:443/one/", "wss://example.test/one/"]) {
+    assert.equal(changeRelayAddress(initial, "typed", same).token, "typed");
+  }
+  for (const other of ["http://example.test/one", "example.test/two", "example.test:7002/one", "example.lan", ""]) {
+    assert.equal(changeRelayAddress(initial, "typed", other).token, "");
+  }
+  assert.deepEqual(changeRelayAddress(initial, "first", "https://example.test/two/?token=second"), {
+    address: "wss://example.test/two/", token: "second", error: "",
+  });
+  assert.equal(looksLikeViewerToken("test_saved_draft_1234"), true);
+  assert.equal(looksLikeViewerToken("example.test/one/"), false);
+  for (const bad of ["https://test:secret@example.test/", "broken link#t=secret", "unsupported://example.test/?token=secret"]) {
+    const f = changeRelayAddress(initial, "typed", bad);
+    assert.ok(f.error && !f.address && !f.token);
+    assert.ok(!JSON.stringify(f).includes("secret"));
+  }
+  assert.ok("error" in parseRelayInput("pi-remote://connect?url=pi-remote%3A%2F%2Fconnect%3Furl%3Da"));
+  const pair = changeRelayAddress(initial, "typed", "https://relay.test/#pair=K7Q4MX2P");
+  assert.ok(pair.error && !pair.token && !pair.address.includes("K7Q4MX2P"));
+});
+
+test("a pending socket, a second tab and a stale sign-out cannot misassociate or revive credentials", async () => {
+  const { LoginSession, LOGIN_KEY, SIGN_OUT_KEY } = await import("../ui/src/relay/loginSession.ts");
+  const store = memStorage();
+  const a = "wss://a.test/", b = "wss://b.test/";
+  const first = new LoginSession(store, a);
+  first.begin(a, a);
+  assert.equal(new LoginSession(store, a).viewer, "");
+  first.accept(b, "wrong");
+  assert.ok(!store.getItem(LOGIN_KEY).includes("wrong"));
+  first.accept(a, "A");
+  const oldTab = new LoginSession(store, a);
+  oldTab.setAdmin("A-admin");
+  const second = new LoginSession(store, a);
+  second.begin(b, b);
+  second.accept(b, "B");
+  second.setAdmin("B-admin");
+  oldTab.accept(a, "A");
+  oldTab.setAdmin("outdated");
+  oldTab.forget("A", true);
+  const current = new LoginSession(store, a);
+  assert.equal(current.viewer, "B");
+  assert.equal(current.admin, "B-admin");
+  assert.equal(current.url, b);
+  assert.equal(current.signedOutElsewhere(store.getItem(SIGN_OUT_KEY)), false);
+  assert.equal(first.signedOutElsewhere(store.getItem(SIGN_OUT_KEY)), true);
+  assert.equal(loadSavedServers(store).find(p => p.url === a).token, undefined);
+  assert.equal(loadSavedServers(store).find(p => p.url === b).token, "B");
+  current.begin(b, b);
+  current.forget("typo", false);
+  assert.equal(loadSavedServers(store).find(p => p.url === b).token, "B");
+  const late = new LoginSession(store, a);
+  late.begin(b, b);
+  writeActiveRelayUrl(a, store);
+  late.accept(b, "late");
+  assert.equal(new LoginSession(store, a).viewer, "");
+  assert.ok(!store.getItem(LOGIN_KEY).includes("late"));
+});
+
+test("legacy credentials migrate only with a matching custom profile, and a page join never adopts them", async () => {
+  const { LoginSession } = await import("../ui/src/relay/loginSession.ts");
+  const a = "wss://a.test/", b = "wss://b.test/";
+  const store = memStorage();
+  store.setItem("pi_remote_viewer_token", "legacy");
+  store.setItem("pi_remote_admin_token", "legacy-admin");
+  writeActiveRelayUrl(b, store);
+  assert.equal(new LoginSession(store, a).viewer, "");
+  saveServerProfile({ url: b, token: "legacy" }, store);
+  const join = new LoginSession(store, a, { url: a, join: true });
+  assert.equal(join.viewer, "");
+  assert.equal(join.admin, "");
+  assert.equal(join.url, a);
+  assert.equal(join.legacyIdentityUrl, b);
+  const previous = new LoginSession(store, a);
+  assert.equal(previous.admin, "legacy-admin");
+  previous.accept(b, previous.viewer);
+  assert.equal(store.getItem("pi_remote_viewer_token"), null);
+  assert.equal(store.getItem("pi_remote_admin_token"), null);
+  assert.equal(new LoginSession(store, a).admin, "legacy-admin");
+  writeActiveRelayUrl(a, store);
+  assert.equal(new LoginSession(store, a).viewer, "");
+});
+
+test("read-only storage still permits an in-memory sign-in and logout without persisting a secret", async () => {
+  const { LoginSession } = await import("../ui/src/relay/loginSession.ts");
+  const fail = () => { throw new Error("storage unavailable"); };
+  const store = { getItem: fail, setItem: fail, removeItem: fail };
+  const url = "ws://localhost:7002/";
+  const session = new LoginSession(store, url);
+  session.begin("", url);
+  session.accept(url, "only-here");
+  session.setAdmin("only-here");
+  session.forget("only-here", true);
+  assert.equal(session.viewer, "");
+  assert.equal(session.admin, "");
+  assert.equal(new LoginSession(store, url).viewer, "");
+});
+
+test("a tab connected to its own origin never sends speech credentials to another tab's saved server", async t => {
+  const { resolveSttHttpBase, fetchSttConfig } = await import("../ui/src/relay/stt.ts");
+  const store = memStorage();
+  writeActiveRelayUrl("wss://b.test/", store);
+  const prev = globalThis.window;
+  t.after(() => { if (prev === undefined) delete globalThis.window; else globalThis.window = prev; });
+  globalThis.window = { localStorage: store, location: { origin: "https://a.test" } };
+  assert.equal(resolveSttHttpBase(""), "https://a.test");
+  assert.equal(resolveSttHttpBase("wss://a.test/desk/"), "https://a.test/desk");
+  assert.equal(resolveSttHttpBase("not a server"), "");
+  assert.equal(resolveSttHttpBase(), "https://b.test");
+  let dest;
+  await fetchSttConfig({ relayUrl: "", token: "for-A", fetchImpl: async (url, options) => {
+    dest = url;
+    assert.equal(options.headers.Authorization, "Bearer for-A");
+    return new Response(JSON.stringify({ ok: true, providers: [] }));
+  } });
+  assert.equal(dest, "https://a.test/api/stt/config");
+});
+
+test("explicit sign-out survives a failed removal of the primary login record", async () => {
+  const { LoginSession, LOGIN_KEY } = await import("../ui/src/relay/loginSession.ts");
+  const store = memStorage();
+  const url = "wss://desk.test/";
+  const initial = new LoginSession(store, url);
+  initial.begin("", url);
+  initial.accept(url, "first");
+  const block = fn => (key, value) => {
+    if (key === LOGIN_KEY) throw new Error("read-only record");
+    return fn(key, value);
+  };
+  store.removeItem = block(store.removeItem);
+  store.setItem = block(store.setItem);
+  initial.forget("first", true);
+  assert.equal(new LoginSession(store, url).viewer, "");
+});
+
+test("Android hardening: FGS timeout, direct-fallback auto-dismiss, main-thread WindowMetrics, manifest backup, cutout bottom, speech sync, and WebView mask fallbacks", () => {
+  const liveSvc = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/piremote/app/LiveUpdateService.java"), "utf8");
+  const livePlugin = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/piremote/app/PiLiveUpdatePlugin.java"), "utf8");
+  const metricsPlugin = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/piremote/app/PiWindowMetricsPlugin.java"), "utf8");
+  const mainActivity = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/piremote/app/MainActivity.java"), "utf8");
+  const speechPlugin = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/piremote/app/PiSpeechPlugin.java"), "utf8");
+  const manifest = fs.readFileSync(path.join(ROOT, "android/app/src/main/AndroidManifest.xml"), "utf8");
+  const teamCss = fs.readFileSync(path.join(ROOT, "ui/src/pi/team/team.css"), "utf8");
+  const mobileCss = fs.readFileSync(path.join(ROOT, "ui/src/pi/mobile/mobile.css"), "utf8");
+
+  assert.match(liveSvc, /public void onTimeout\(int startId, int fgsType\)/);
+  assert.match(liveSvc, /public static volatile boolean serviceRunning = false;/);
+  assert.match(liveSvc, /boolean keepOngoing = !directFallback \|\| active;/);
+  assert.match(liveSvc, /b\.setTimeoutAfter\(/);
+  assert.match(liveSvc, /compat\.setTimeoutAfter\(/);
+  assert.match(livePlugin, /if \(!LiveUpdateService\.serviceRunning\)\s*\{\s*LiveUpdateService\.cancelDirect\(ctx\);\s*return;\s*\}/);
+
+  assert.match(metricsPlugin, /private volatile String lastEmittedJson = "";/);
+  assert.match(metricsPlugin, /Looper\.myLooper\(\) == Looper\.getMainLooper\(\)/);
+  assert.match(metricsPlugin, /mainHandler\.post\(\(\) ->/);
+
+  assert.equal((mainActivity.match(/Math\.max\(sysBars\.bottom,\s*(?:Math\.max\()?cutout\.bottom/g) ?? []).length, 2);
+  assert.match(mainActivity, /lp\.width != ViewGroup\.LayoutParams\.MATCH_PARENT \|\| lp\.height != ViewGroup\.LayoutParams\.MATCH_PARENT/);
+
+  assert.doesNotMatch(speechPlugin, /recordMaxDurationMs/);
+  assert.match(speechPlugin, /PackageManager\.FEATURE_MICROPHONE/);
+  assert.match(speechPlugin, /new CountDownLatch\(1\)/);
+
+  assert.match(manifest, /android:allowBackup="false"/);
+
+  const teamFade = teamCss.match(/\.pt-chat-title::after\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(teamFade, /height:\s*44px;/);
+  assert.match(teamFade, /top:\s*100%;/);
+  assert.match(teamFade, /-webkit-mask-image:/);
+  assert.match(teamFade, /mask-image:/);
+  assert.doesNotMatch(teamFade, /rgb\(0 0 0 \//);
+
+  const mobileFade = mobileCss.match(/\[data-pi-phone-body\]:first-child::after\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(mobileFade, /top:\s*0;/);
+  assert.doesNotMatch(mobileFade, /rgb\(0 0 0 \//);
+  assert.match(mobileCss, /min-height:\s*48px;\s*height:\s*auto;\s*padding:\s*0 12px;/);
 });

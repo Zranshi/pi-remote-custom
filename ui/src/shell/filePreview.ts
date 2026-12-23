@@ -198,6 +198,9 @@ const FILE_EXTENSIONS = new Set([
   "docx",
   "xlsx",
   "pptx",
+  "mdown",
+  "mkd",
+  "geojson",
 ])
 
 /** Common extensionless filenames (lowercase comparison). */
@@ -270,7 +273,8 @@ const HASH_LINE_ONLY = /^#L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i
 const URL_PREFIX = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data|javascript|vbscript|blob|file):|www\.)/i
 const SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:/i
 const WINDOWS_DRIVE_PREFIX = /^[a-z]:[/\\]/i
-const DOMAIN_FIRST_SEG = /^[a-z0-9-]+\.(?:com|net|org|io|dev|app|ai|cn|edu|gov|co|me|xyz|tv|gg)$/i
+const DOMAIN_FIRST_SEG =
+  /^(?:(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|ai|cn|edu|gov|co|me|xyz|tv|gg|info|biz|pro|us|uk|de|fr|jp|eu|au|ca|ch|nl|se|no|fi|dk|pl|cz|ru|tw|hk|sg|kr|br|mx|tech|site|cloud|space|online|blog|page|link|run|build|tools|so|to|ly|fm|im|vc|am)|\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?)$/i
 const SHELL_META = /[|&;<>$`*?{}\[\]()=!\u0000-\u001f]/
 const DOTFILE = /^\.(?=[A-Za-z])[A-Za-z0-9._-]*$/
 
@@ -455,56 +459,65 @@ export function parseFileLinkTarget(href: string | undefined): FileTarget | null
   return line != null ? { path: cleanPath, line, ...(endLine != null ? { endLine } : {}) } : { path: cleanPath }
 }
 
-const BARE_REF_SCAN =
-  /(?:https?:\/\/|mailto:|ftp:\/\/|ssh:\/\/|git@)[^\s"'<>()[\]{}\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+|file:\/\/[^\s"'<>()[\]{}\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+|(?:[A-Za-z]:[\\/]|~\/|\.\.?[\\/]|\/|[A-Za-z0-9._-]+[\\/])[A-Za-z0-9._\\/#:@+-]+/gi
-const TRAILING_PUNCT = /[.,;:!?]+$/
+// Keep the complete token so a URL, email address or command cannot be
+// mistaken for the local file at its tail. CJK list punctuation is a
+// separator, but letters in Chinese, Korean and Japanese names are not.
+const BARE_REF_SCAN = /(?:https?:\/\/|ftp:\/\/|ssh:\/\/|mailto:|git@)[^\s"'<>\u3000-\u303f\uff0c\uff1b]+|[^\s"'<>()[\]{},;!?`\u2018-\u201f\u3000-\u303f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]+/giu
+const TRAILING_PUNCT = /[.:…]+$/
+const LIBRARY_NAME =
+  /^(?:node|nodejs|react|reactjs|vue|vuejs|next|nextjs|nuxt|nuxtjs|express|socket|socketio|three|threejs|d3|angular|angularjs|alpine|nest|nestjs|chart|chartjs|electron|ember|backbone|p5|jquery|moment|deno|bun|preact|solid|svelte|sveltekit|astro|qwik|remix|gatsby|fastify|koa|hono|hapi|elysia|lodash|axios|rxjs|dayjs|luxon|echarts|plotly|leaflet|mapbox|mermaid|gsap|lottie|phaser|pixi|babylon|cesium|codemirror|monaco|tiptap|lexical|handlebars|mustache|nunjucks|cheerio|jsdom|puppeteer|cypress|selenium|htmx|mithril|inferno|redux|zustand|jotai|mobx|pinia|vuex|xstate|immer|ramda|mootools|knockout|dojo|zepto|underscore|modernizr|bootstrap|vuetify|quasar|mantine|chakra|highcharts|apexcharts|chartist|recharts|datatables|fullcalendar|tabulator|handsontable|flatpickr|sweetalert|swal|toastr|nprogress|sortable|dropzone|dompurify|i18next|howler|webgl|tensorflow|onnx|opencv|tesseract|ffmpeg|dexie|pouchdb|rxdb|localforage|workbox|algolia|meilisearch|typesense|mathjax|katex|docusaurus|vitepress|vuepress|nextra|starlight|supertest|sequelize|mongoose|typeorm|drizzle|apollo|graphql|trpc|swiper|flickity|waypoints|scrollmagic|wavesurfer|papaparse|cytoscape|showdown|nodemailer|passport|keycloak|auth0|supabase|firebase|strapi|videojs|pdfjs|highlightjs|prismjs)\.(?:[cm]?[jt]sx?)$/i
+const CAPITALIZED_LIBRARY_JS =
+  /^(?:Auth|PDF|Pdf|Video|SQL|Sql|Highlight|Prism|Reveal|Marked|Anime|Paper|Matter|Hammer|Tween|Tone|Day|Big|Decimal|Require|Ext|System|Parcel|Playwright|Vitest|Rollup|Webpack|Babel|Storybook|Tailwind|TypeScript|JavaScript|CoffeeScript|ActionScript|LiveScript|PureScript|ReScript|AssemblyScript|Emscripten)\.js$/
+const KNOWN_SH_DOMAIN = /^(?:bun|brew|deno|fly|ngrok|esm|ray|mise|omz|ohmyz|rustup|tldraw|pkg|atuin|starship|volta|fnm|asdf)\.sh$/i
+const CODE_MEMBER_EXPR =
+  /^(?:process\.env|import\.meta\.env|meta\.env|window\.env|global\.env|deno\.env|bun\.env|console\.log|Math\.log|window\.log|res\.json|req\.json|resp\.json|res\.text|req\.text|resp\.text|res\.xml|req\.xml|res\.html)$/i
+const SHORT_ABBREV = /^[A-Za-z]\.[A-Za-z]$/
+const VERSION_LIKE = /^v?\d+(?:\.\d+)+\.[A-Za-z]$/i
 
-/**
- * Split un-backticked bare file paths in prose (must include `/`, `\`, or `file://` to avoid matching `Node.js` / `v2.2.0`).
- * Skips URLs (http/https/mailto/git@) and strips trailing CJK/ASCII punctuation.
- */
+function isBareNonFileToken(path: string): boolean {
+  // Plain "changes", package names, dot-only suffixes, abbreviations, known
+  // .sh domains, and common member expressions in prose should not become
+  // clickable file citations. A typed directory makes the intent clear.
+  return (
+    path.lastIndexOf(".") < 1 ||
+    LIBRARY_NAME.test(path) ||
+    CAPITALIZED_LIBRARY_JS.test(path) ||
+    KNOWN_SH_DOMAIN.test(path) ||
+    CODE_MEMBER_EXPR.test(path) ||
+    SHORT_ABBREV.test(path) ||
+    VERSION_LIKE.test(path)
+  )
+}
+
+/** Local paths and clear file names, including CJK names without a directory.
+ * Quoted inline code and explicit Markdown links are handled separately. */
 export function splitBareFileRefs(text: string): BareFileRefSegment[] {
-  if (!text || (!text.includes("/") && !text.includes("\\"))) return [{ kind: "text", text }]
+  if (!text || !/[./\\]/.test(text)) return [{ kind: "text", text }]
   const segments: BareFileRefSegment[] = []
   let cursor = 0
-  BARE_REF_SCAN.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = BARE_REF_SCAN.exec(text)) !== null) {
-    const rawMatched = match[0]
-    const start = match.index
-    // Skip entire URL match without splitting its path tail.
-    if (/^(?:https?:\/\/|mailto:|ftp:\/\/|ssh:\/\/|git@)/i.test(rawMatched)) continue
-    // Do not split immediately after [A-Za-z0-9_@] (e.g. inside `foo/bar` or `user@host/file.ts`) or after `://`.
-    if (start > 0) {
-      const prev = text[start - 1]
-      if (/[A-Za-z0-9_@]/.test(prev)) continue
-      if (start >= 3 && text.slice(start - 3, start) === "://") continue
-    }
-    // Trim trailing periods/commas/colons while keeping valid line suffixes like `:12` / `:12-20`.
-    let candidate = rawMatched
-    while (candidate.length > 0 && TRAILING_PUNCT.test(candidate)) {
-      const next = candidate.replace(TRAILING_PUNCT, "")
-      if (next === candidate) break
-      candidate = next
-    }
+  for (const match of text.matchAll(BARE_REF_SCAN)) {
+    const raw = match[0]
+    if (raw.length > 1024 || !/[./\\]/.test(raw)) continue
+    const candidate = raw.replace(TRAILING_PUNCT, "")
     if (!candidate) continue
-
-    let target: FileTarget | null = null
-    if (/^file:/i.test(candidate)) {
+    let target: FileTarget | null
+    if (/^file:\/\//i.test(candidate)) {
       target = parseFileLinkTarget(candidate)
-    } else if (!/^[^/\\]+@/.test(candidate)) {
-      const parsed = parseFileTarget(candidate)
-      if (parsed && (parsed.path.includes("/") || parsed.path.includes("\\")) && looksLikeFilePath(parsed.path)) {
-        target = parsed
-      }
+    } else {
+      if (URL_PREFIX.test(candidate) || /^[^/\\]*@/.test(candidate) || candidate.startsWith("\\\\")) continue
+      target = parseFileTarget(candidate)
+      if (!target || !looksLikeFilePath(target.path)) continue
+      const path = target.path
+      if (SCHEME_PREFIX.test(path) && !WINDOWS_DRIVE_PREFIX.test(path)) continue
+      if (!/[\\/]/.test(path) && isBareNonFileToken(path)) continue
     }
     if (!target) continue
-
+    const start = match.index
     if (start > cursor) segments.push({ kind: "text", text: text.slice(cursor, start) })
     segments.push({ kind: "file", raw: candidate, target })
     cursor = start + candidate.length
   }
-  if (segments.length === 0) return [{ kind: "text", text }]
+  if (!segments.length) return [{ kind: "text", text }]
   if (cursor < text.length) segments.push({ kind: "text", text: text.slice(cursor) })
   return segments
 }

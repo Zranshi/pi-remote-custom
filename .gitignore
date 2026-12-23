@@ -33,3 +33,18 @@ mock-evidence/
 .env.bak-*
 .migration-*/
 pi-remote-device.key.json
+
+# Disposable staging directory for the personal setup build
+.personal-build-*/
+
+# Private recovery material during local setup
+.pi-remote-move.pending
+.pi-remote-extension.pending
+.pi-remote-device.pending
+.pi-component-*.tmp
+.pi-remote-setup.pending
+.pi-remote-setup-*.tmp
+
+.personal-deps-*/
+.personal-setup.lock*
+.personal-web/

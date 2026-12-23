@@ -4,30 +4,61 @@ export const LANGUAGE_LABELS: Record<Language, string> = { "zh-CN": "简体中�
 export const LANGUAGE_STORAGE_KEY = "pi_remote_pi_settings_v2"
 export const LANGUAGE_SETTINGS_EVENT = "pi-remote:settings-prefs"
 
-const BROWSER_LANGUAGE_PREFIXES: readonly (readonly [string, Language])[] = [
-  ["zh", "zh-CN"], ["ja", "ja"], ["ko", "ko"], ["es", "es"], ["fr", "fr"], ["en", "en"],
-]
+export const DEFAULT_LANGUAGE: Language = "en"
 
-/** Saved preference wins; otherwise follow the browser, with English as fallback. */
-export function resolveLanguage(stored: unknown, browserLanguage = "en"): Language {
-  if ((SUPPORTED_LANGUAGES as readonly unknown[]).includes(stored)) return stored as Language
-  const browser = browserLanguage.toLowerCase()
-  for (const [prefix, language] of BROWSER_LANGUAGE_PREFIXES) if (browser.startsWith(prefix)) return language
-  return "en"
+/** Normalize a BCP-47 or POSIX locale tag to a supported app language, or null if unsupported. */
+export function matchLanguageTag(tag: unknown): Language | null {
+  if (typeof tag !== "string") return null
+  const primary = tag.trim().toLowerCase().replace(/_/g, "-").split("-")[0]
+  if (primary === "zh") return "zh-CN"
+  if (primary === "ja") return "ja"
+  if (primary === "ko") return "ko"
+  if (primary === "es") return "es"
+  if (primary === "fr") return "fr"
+  if (primary === "en") return "en"
+  return null
 }
 
-export function browserLanguage(): Language {
-  return resolveLanguage(undefined, typeof navigator === "undefined" ? "en" : navigator.language)
-}
-
-export function readLanguage(): Language {
-  let stored: unknown
+/** Detect the best supported language from navigator.languages (in order), then navigator.language, else English. */
+export function detectSystemLanguage(nav?: { languages?: readonly unknown[]; language?: unknown } | null): Language {
   try {
-    const envelope = JSON.parse(window.localStorage.getItem(LANGUAGE_STORAGE_KEY) || "null")
-    if (envelope?.v === 1) stored = envelope.prefs?.language
-  } catch { /* Storage can be disabled or malformed. */ }
-  return resolveLanguage(stored, browserLanguage())
+    const source = nav === undefined ? (typeof navigator !== "undefined" ? navigator : null) : nav
+    if (!source) return DEFAULT_LANGUAGE
+    if (Array.isArray(source.languages)) {
+      for (const entry of source.languages) {
+        const matched = matchLanguageTag(entry)
+        if (matched) return matched
+      }
+    }
+    return matchLanguageTag(source.language) ?? DEFAULT_LANGUAGE
+  } catch {
+    return DEFAULT_LANGUAGE
+  }
 }
+
+function savedLanguage(stored: unknown): Language | null {
+  return typeof stored === "string"
+    ? (SUPPORTED_LANGUAGES.find((language) => language === stored) ?? null)
+    : null
+}
+
+/** Use a supported saved language; otherwise detect from system language preferences or fall back to English. */
+export function resolveLanguage(stored: unknown): Language {
+  return savedLanguage(stored) ?? detectSystemLanguage()
+}
+
+function storedLanguage(): Language | null | undefined {
+  try {
+    if (typeof window === "undefined") return undefined
+    const raw = window.localStorage.getItem(LANGUAGE_STORAGE_KEY)
+    if (raw === null) return null
+    const envelope = JSON.parse(raw)
+    if (envelope?.v !== 1 || !envelope.prefs || typeof envelope.prefs !== "object" || Array.isArray(envelope.prefs)) return null
+    return savedLanguage(envelope.prefs.language)
+  } catch { return undefined }
+}
+
+export function readLanguage(): Language { return storedLanguage() ?? detectSystemLanguage() }
 
 // Module-level option lists are localized once. Keep all surfaces in the same
 // language until a saved language change reloads the app (drafts stay persisted).
@@ -38,7 +69,9 @@ export function installLanguageSync(): () => void {
   if (typeof window === "undefined") return () => {}
   document.documentElement.lang = activeLanguage
   const update = () => {
-    if (readLanguage() !== activeLanguage) window.location.reload()
+    const saved = storedLanguage()
+    if (saved === undefined) return
+    if ((saved ?? detectSystemLanguage()) !== activeLanguage) window.location.reload()
   }
   const storage = (event: StorageEvent) => {
     if (event.key === LANGUAGE_STORAGE_KEY || event.key === null) update()

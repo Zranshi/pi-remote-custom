@@ -82,8 +82,27 @@ public class PiLiveUpdatePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     deinit {
+        let timers = demoTimers
+        demoTimers.removeAll()
+        let dismiss = dismissTimer
+        dismissTimer = nil
+        let taskId = bgTaskId
+        bgTaskId = .invalid
+        let cleanup = {
+            for timer in timers {
+                timer.invalidate()
+            }
+            dismiss?.invalidate()
+            if taskId != .invalid {
+                UIApplication.shared.endBackgroundTask(taskId)
+            }
+        }
+        if Thread.isMainThread {
+            cleanup()
+        } else {
+            DispatchQueue.main.async(execute: cleanup)
+        }
         NotificationCenter.default.removeObserver(self)
-        endBackgroundKeepAlive()
     }
 
     @objc private func handleDidEnterBackground() {
@@ -99,7 +118,9 @@ public class PiLiveUpdatePlugin: CAPPlugin, CAPBridgedPlugin {
     private func beginBackgroundKeepAlive() {
         guard bgTaskId == .invalid else { return }
         bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "PiRemoteLiveActivity") { [weak self] in
-            self?.endBackgroundKeepAlive()
+            DispatchQueue.main.async {
+                self?.endBackgroundKeepAlive()
+            }
         }
     }
 
