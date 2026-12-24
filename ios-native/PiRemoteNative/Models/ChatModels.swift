@@ -264,6 +264,34 @@ struct BridgeImage: Codable, Equatable {
     let blockIndex: Int?
 }
 
+struct BridgeChangeRow: Codable, Equatable {
+    let kind: String
+    let n: Int?
+    let text: String
+    let count: Int?
+    let label: String?
+    let variant: String?
+}
+
+struct BridgeChangeFile: Codable, Identifiable, Equatable {
+    let path: String
+    let added: Int
+    let removed: Int
+    let isNew: Bool
+    let edits: Int
+    let truncated: Bool?
+    let rows: [BridgeChangeRow]
+
+    var id: String { path }
+}
+
+struct BridgeChangesView: Codable, Equatable {
+    let files: [BridgeChangeFile]
+    let added: Int
+    let removed: Int
+    let truncated: Bool
+}
+
 struct BridgeViewerIdentity: Codable {
     let available: Bool
     let hasIdentity: Bool
@@ -926,6 +954,10 @@ final class RelayChatStore: ObservableObject {
     @Published var taskListUnavailable: Bool = false
     @Published var subagents: [BridgeSubagent] = []
     @Published var imageCache: [String: UIImage] = [:]
+    @Published var changesView: BridgeChangesView?
+    @Published var changesLoading: Bool = false
+    @Published var changesError: String = ""
+    @Published var changesLoadedRoomId: String = ""
 
     private var toastToken: Int = 0
     private var draftOwnerRoomId: String = ""
@@ -1906,6 +1938,66 @@ final class RelayChatStore: ObservableObject {
         }
     }
 
+    // MARK: - Changes pane
+
+    func loadChanges(force: Bool = false) {
+        guard !roomId.isEmpty else {
+            changesView = nil
+            changesLoading = false
+            changesError = ""
+            return
+        }
+        if !force && changesLoadedRoomId == roomId && changesView != nil { return }
+        let targetRoom = roomId
+        changesLoading = true
+        changesError = ""
+        runRPC("readChanges") { [weak self] result in
+            guard let self else { return }
+            guard self.roomId == targetRoom else { return }
+            self.changesLoading = false
+            switch result {
+            case .success(let raw):
+                let dict = raw as? [String: Any] ?? [:]
+                guard let viewRaw = dict["view"] as? [String: Any] else {
+                    self.changesView = nil
+                    self.changesLoadedRoomId = targetRoom
+                    return
+                }
+                let files = (viewRaw["files"] as? [[String: Any]] ?? []).compactMap { item -> BridgeChangeFile? in
+                    guard let path = item["path"] as? String, !path.isEmpty else { return nil }
+                    let rows = (item["rows"] as? [[String: Any]] ?? []).map { row in
+                        BridgeChangeRow(
+                            kind: row["kind"] as? String ?? "context",
+                            n: row["n"] as? Int,
+                            text: row["text"] as? String ?? "",
+                            count: row["count"] as? Int,
+                            label: row["label"] as? String ?? "",
+                            variant: row["variant"] as? String ?? ""
+                        )
+                    }
+                    return BridgeChangeFile(
+                        path: path,
+                        added: item["added"] as? Int ?? 0,
+                        removed: item["removed"] as? Int ?? 0,
+                        isNew: item["isNew"] as? Bool ?? false,
+                        edits: item["edits"] as? Int ?? 0,
+                        truncated: item["truncated"] as? Bool,
+                        rows: rows
+                    )
+                }
+                self.changesView = BridgeChangesView(
+                    files: files,
+                    added: viewRaw["added"] as? Int ?? 0,
+                    removed: viewRaw["removed"] as? Int ?? 0,
+                    truncated: viewRaw["truncated"] as? Bool ?? false
+                )
+                self.changesLoadedRoomId = targetRoom
+            case .failure(let error):
+                self.changesError = error.localizedDescription
+            }
+        }
+    }
+
     // MARK: - Transcript images
 
     func imageCacheKey(_ image: BridgeImage) -> String {
@@ -2270,6 +2362,10 @@ final class RelayChatStore: ObservableObject {
             lastDraftFromEngine = payload.draft
             draftSyncWork?.cancel()
             imageCache = [:]
+            changesView = nil
+            changesLoading = false
+            changesError = ""
+            changesLoadedRoomId = ""
         }
         roomId = payload.roomId
         serverName = payload.serverName

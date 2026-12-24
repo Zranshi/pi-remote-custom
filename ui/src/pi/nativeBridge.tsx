@@ -42,6 +42,7 @@ import { slashMenuGroups } from "@/pi/model/composerInput"
 import { matchExactModel, matchThinkingLevel, matchResourceCommand, parseResourceCommands, parseSlashDetailed, resourceCommandText, resourceExecArgs, resourceSourceLabel, type ResourceCommand } from "@/chat/slashParse"
 import { decodeTextFile, insertFileBlock, TEXT_FILE_MAX_BYTES } from "@/chat/composerTools"
 import { INSPECT_PAGES, jsonTextOf, settingsOf, sessionStateRowsOf, systemPromptViewOf } from "@/pi/model/dialogsData"
+import { changesViewOf } from "@/pi/model/changesView"
 
 type BridgeImage = {
   data: string
@@ -1577,6 +1578,32 @@ async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, ar
     case "clearPendingFiles": {
       relay.clearPendingFiles()
       return { ok: true }
+    }
+    case "readChanges": {
+      const rawItems = piItemsOf((relay.transcript?.items ?? []) as Parameters<typeof piItemsOf>[0]) as unknown as PiItem[]
+      const view = changesViewOf(rawItems)
+      if (!view) return { view: null }
+      return {
+        view: {
+          added: view.added,
+          removed: view.removed,
+          truncated: view.truncated,
+          files: view.files.map((file) => ({
+            path: file.path,
+            added: file.added,
+            removed: file.removed,
+            isNew: file.isNew,
+            edits: file.edits,
+            truncated: file.truncated === true,
+            rows: file.rows.map((row) => {
+              if (row.kind === "fold") {
+                return { kind: "fold", n: null, text: "", count: row.count, label: row.label, variant: row.variant ?? "" }
+              }
+              return { kind: row.kind, n: row.n, text: row.text, count: null, label: "", variant: "" }
+            }),
+          })),
+        },
+      }
     }
     case "getImage": {
       const entryId = String(args.entryId || "").trim()

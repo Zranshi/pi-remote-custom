@@ -153,6 +153,7 @@ struct ChatScreen: View {
     var onOpenSessionMenu: () -> Void = {}
     var onOpenSessionInfo: () -> Void = {}
     var onOpenPalette: () -> Void = {}
+    @State private var showChanges = false
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
@@ -177,6 +178,11 @@ struct ChatScreen: View {
             }
         }
         .background(colors.canvas.ignoresSafeArea())
+        .sheet(isPresented: $showChanges) {
+            PiChangesSheet()
+                .environmentObject(store)
+                .preferredColorScheme(store.theme.colorScheme)
+        }
     }
 
     private var headerTitle: String {
@@ -241,16 +247,31 @@ struct ChatScreen: View {
 
             Spacer(minLength: 4)
 
-            Button(action: onOpenSessionMenu) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(store.roomId.isEmpty ? colors.muted : colors.ink)
-                    .frame(width: 40, height: 40)
-                    .piGlassSurface(AnyShape(Circle()), fallbackFill: colors.surface, fallbackStroke: colors.stroke, interactive: true)
+            HStack(spacing: 6) {
+                Button {
+                    showChanges = true
+                } label: {
+                    Image(systemName: "square.split.2x1")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(store.roomId.isEmpty ? colors.muted : colors.ink)
+                        .frame(width: 40, height: 40)
+                        .piGlassSurface(AnyShape(Circle()), fallbackFill: colors.surface, fallbackStroke: colors.stroke, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.roomId.isEmpty)
+                .accessibilityLabel("Panels & tools")
+
+                Button(action: onOpenSessionMenu) {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(store.roomId.isEmpty ? colors.muted : colors.ink)
+                        .frame(width: 40, height: 40)
+                        .piGlassSurface(AnyShape(Circle()), fallbackFill: colors.surface, fallbackStroke: colors.stroke, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.roomId.isEmpty)
+                .accessibilityLabel("Session menu")
             }
-            .buttonStyle(.plain)
-            .disabled(store.roomId.isEmpty)
-            .accessibilityLabel("Session menu")
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
