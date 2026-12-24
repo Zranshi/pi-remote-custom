@@ -18,7 +18,7 @@
 	<key>CFBundleExecutable</key>
 	<string>PiLiveActivityExtension</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.piremote.app.LiveActivity</string>
+	<string>com.yifan.piremote.LiveActivity</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

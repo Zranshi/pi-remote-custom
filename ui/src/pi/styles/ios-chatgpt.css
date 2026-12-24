@@ -594,7 +594,7 @@
   --st-switch-off: #303030;
   --st-switch-knob: #afafaf;
   --st-menu-bg: #303030;
-  --st-radius-card: 24px;
+  --st-radius-card: 12px;
   --st-card-highlight: none;
 
   position: fixed;
@@ -620,7 +620,7 @@
   --st-switch-off: #e5e5ea;
   --st-switch-knob: #ffffff;
   --st-menu-bg: #ffffff;
-  --st-radius-card: 24px;
+  --st-radius-card: 12px;
   --st-card-highlight: none;
 
   background-color: #f2f2f7;
@@ -649,7 +649,7 @@
   height: 48px;
   margin: 0;
   border: 1px solid var(--ios-stroke);
-  border-radius: 999px;
+  border-radius: 12px;
   corner-shape: round;
   background: var(--ios-surface);
   color: var(--ios-ink);
@@ -713,25 +713,25 @@
   margin: -2px 18px 12px;
 }
 
-/* Unified #303030 + 1px #4f4f4f cards: pure 24px circular arcs; single-row cards become 999px full capsules! */
+/* Unified #303030 + 1px #4f4f4f cards with a restrained, consistent 12px radius. */
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-card,
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-stat,
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-nav-card {
   border: 1px solid var(--ios-stroke);
-  border-radius: 24px;
+  border-radius: 12px;
   corner-shape: round;
   background: var(--ios-surface);
   box-shadow: none;
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-card:has(> :only-child) {
-  border-radius: 999px;
+  border-radius: 12px;
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-card:has(> .sm-field:only-child),
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-card:has(> .sm-accent-row:only-child),
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-card:has(> .sm-action-bar:only-child),
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-card:has(> .sm-device-row:only-child),
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-card:has(> .sm-restart-card-head) {
-  border-radius: 24px;
+  border-radius: 12px;
 }
 
 /* Full-bleed edge-to-edge 1px #4f4f4f horizontal dividers inside multi-row cards */
@@ -798,7 +798,7 @@
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-note[data-settings-write-feedback] {
   padding: 11px 16px;
-  border-radius: 16px;
+  border-radius: 12px;
   corner-shape: round;
   border-color: var(--ios-stroke);
 }
@@ -822,10 +822,10 @@
   height: 22px;
 }
 
-/* Anchored right-side #303030 + #4f4f4f 24px floating dropdown menu */
+/* Anchored right-side #303030 + #4f4f4f 12px floating dropdown menu */
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-dropdown-menu {
   border: 1px solid var(--ios-stroke);
-  border-radius: 24px;
+  border-radius: 12px;
   corner-shape: round;
   background: var(--ios-surface);
   box-shadow: var(--ios-menu-shadow);
@@ -895,7 +895,7 @@
   height: 52px;
   padding: 0 16px 0 18px;
   border: 1px solid var(--ios-stroke);
-  border-radius: 999px;
+  border-radius: 12px;
   corner-shape: round;
   background: var(--ios-surface);
   box-shadow: none;
@@ -925,7 +925,7 @@
   min-height: 40px;
   padding: 0 16px;
   border: 1px solid var(--ios-stroke);
-  border-radius: 999px;
+  border-radius: 12px;
   corner-shape: round;
   background: var(--ios-surface-active);
   color: var(--ios-ink);
@@ -933,14 +933,14 @@
   font-weight: 450;
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-segmented {
-  border-radius: 999px;
+  border-radius: 12px;
   corner-shape: round;
   padding: 4px;
   background: var(--ios-canvas);
   border: 1px solid var(--ios-stroke);
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="compact"] [data-pi-settings-mobile] .sm-segment {
-  border-radius: 999px;
+  border-radius: 8px;
   corner-shape: round;
   font-size: 15px;
   font-weight: 450;

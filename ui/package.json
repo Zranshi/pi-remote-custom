@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:native-engine": "vite build -c vite.native.config.ts",
     "lint": "oxlint",
     "preview": "vite preview",
     "test:team": "npm run build && playwright test -c playwright.team.config.ts",

@@ -10,6 +10,8 @@
 @import "./base.css";
 /* Shared overlay motion tokens and keyframes (anim audit B2/B3); see motion.css. */
 @import "./motion.css";
+/* Shared ChatGPT mobile design tokens (generated from design/chatgpt-tokens.json). */
+@import "./chatgpt-tokens.css";
 /* Comprehensive ChatGPT-inspired iOS 26 (Liquid Glass) layer; scoped to [data-pi-platform="ios"]. */
 @import "./ios-chatgpt.css";
 /* Android tablet, Surface Duo dual-screen, foldable tabletop, and DeX layer; scoped to [data-pi-platform="android"]. */

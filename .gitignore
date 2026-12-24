@@ -3,7 +3,7 @@ node_modules/
 relay/config.json
 logs/
 *.log
-web/
+/web/
 data/
 backup/
 deploy/known_hosts
@@ -22,6 +22,8 @@ ios/App/Pods/
 ios/App/CapApp-SPM/.build/
 ios/App/CapApp-SPM/.swiftpm/
 ios/**/xcuserdata/
+ios-native/DerivedData/
+ios-native/build/
 .DS_Store
 
 mock-evidence/

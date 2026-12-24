@@ -21,6 +21,14 @@
 		A10000142F00000100AA0001 /* PiProviderBrandBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000152F00000100AA0001 /* PiProviderBrandBadge.swift */; };
 		A10000032F00000100AA0001 /* PiLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3191FED79650016851F /* PiLiveActivityAttributes.swift */; };
 		A10000042F00000100AA0001 /* PiLiveActivityExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000052F00000100AA0001 /* PiLiveActivityExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000312F00000100AA0001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000212F00000100AA0001 /* AppIcon60x60@2x.png */; };
+		A10000322F00000100AA0001 /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000222F00000100AA0001 /* AppIcon60x60@3x.png */; };
+		A10000332F00000100AA0001 /* AppIcon76x76@2x~ipad.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000232F00000100AA0001 /* AppIcon76x76@2x~ipad.png */; };
+		A10000342F00000100AA0001 /* AppIcon83.5x83.5@2x~ipad.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000242F00000100AA0001 /* AppIcon83.5x83.5@2x~ipad.png */; };
+		A10000352F00000100AA0001 /* AppIcon1024x1024.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000252F00000100AA0001 /* AppIcon1024x1024.png */; };
+		A10000362F00000100AA0001 /* Splash.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000262F00000100AA0001 /* Splash.png */; };
+		A10000372F00000100AA0001 /* Splash@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000272F00000100AA0001 /* Splash@2x.png */; };
+		A10000382F00000100AA0001 /* Splash@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000282F00000100AA0001 /* Splash@3x.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -64,6 +72,14 @@
 		A10000152F00000100AA0001 /* PiProviderBrandBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiProviderBrandBadge.swift; sourceTree = "<group>"; };
 		A10000052F00000100AA0001 /* PiLiveActivityExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PiLiveActivityExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000082F00000100AA0001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000212F00000100AA0001 /* AppIcon60x60@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@2x.png"; sourceTree = "<group>"; };
+		A10000222F00000100AA0001 /* AppIcon60x60@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@3x.png"; sourceTree = "<group>"; };
+		A10000232F00000100AA0001 /* AppIcon76x76@2x~ipad.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon76x76@2x~ipad.png"; sourceTree = "<group>"; };
+		A10000242F00000100AA0001 /* AppIcon83.5x83.5@2x~ipad.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon83.5x83.5@2x~ipad.png"; sourceTree = "<group>"; };
+		A10000252F00000100AA0001 /* AppIcon1024x1024.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon1024x1024.png"; sourceTree = "<group>"; };
+		A10000262F00000100AA0001 /* Splash.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Splash.png"; sourceTree = "<group>"; };
+		A10000272F00000100AA0001 /* Splash@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Splash@2x.png"; sourceTree = "<group>"; };
+		A10000282F00000100AA0001 /* Splash@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Splash@3x.png"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -127,8 +143,24 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
+				A10000202F00000100AA0001 /* Resources */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		A10000202F00000100AA0001 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A10000212F00000100AA0001 /* AppIcon60x60@2x.png */,
+				A10000222F00000100AA0001 /* AppIcon60x60@3x.png */,
+				A10000232F00000100AA0001 /* AppIcon76x76@2x~ipad.png */,
+				A10000242F00000100AA0001 /* AppIcon83.5x83.5@2x~ipad.png */,
+				A10000252F00000100AA0001 /* AppIcon1024x1024.png */,
+				A10000262F00000100AA0001 /* Splash.png */,
+				A10000272F00000100AA0001 /* Splash@2x.png */,
+				A10000282F00000100AA0001 /* Splash@3x.png */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -223,6 +255,14 @@
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
+				A10000312F00000100AA0001 /* AppIcon60x60@2x.png in Resources */,
+				A10000322F00000100AA0001 /* AppIcon60x60@3x.png in Resources */,
+				A10000332F00000100AA0001 /* AppIcon76x76@2x~ipad.png in Resources */,
+				A10000342F00000100AA0001 /* AppIcon83.5x83.5@2x~ipad.png in Resources */,
+				A10000352F00000100AA0001 /* AppIcon1024x1024.png in Resources */,
+				A10000362F00000100AA0001 /* Splash.png in Resources */,
+				A10000372F00000100AA0001 /* Splash@2x.png in Resources */,
+				A10000382F00000100AA0001 /* Splash@3x.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -396,7 +436,7 @@
 				);
 				MARKETING_VERSION = 2.5.2;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
-				PRODUCT_BUNDLE_IDENTIFIER = com.piremote.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yifan.piremote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
@@ -417,7 +457,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.5.2;
-				PRODUCT_BUNDLE_IDENTIFIER = com.piremote.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yifan.piremote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
 				SWIFT_VERSION = 5.0;
@@ -440,7 +480,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 2.5.2;
-				PRODUCT_BUNDLE_IDENTIFIER = com.piremote.app.LiveActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yifan.piremote.LiveActivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -465,7 +505,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 2.5.2;
-				PRODUCT_BUNDLE_IDENTIFIER = com.piremote.app.LiveActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yifan.piremote.LiveActivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

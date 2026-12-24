@@ -1,0 +1,303 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10010012F00000100AA0001 /* PiRemoteNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020012F00000100AA0001 /* PiRemoteNativeApp.swift */; };
+		A10010022F00000100AA0001 /* ChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020022F00000100AA0001 /* ChatModels.swift */; };
+		A10010032F00000100AA0001 /* PiTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020032F00000100AA0001 /* PiTheme.swift */; };
+		A10010042F00000100AA0001 /* PiTokens.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020042F00000100AA0001 /* PiTokens.generated.swift */; };
+		A10010052F00000100AA0001 /* ChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020052F00000100AA0001 /* ChatScreen.swift */; };
+		A10010062F00000100AA0001 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020062F00000100AA0001 /* SidebarView.swift */; };
+		A10010072F00000100AA0001 /* EmbeddedSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020072F00000100AA0001 /* EmbeddedSettingsView.swift */; };
+		A10010092F00000100AA0001 /* RelayEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100200A2F00000100AA0001 /* RelayEngine.swift */; };
+		A10010082F00000100AA0001 /* Web in Resources */ = {isa = PBXBuildFile; fileRef = A10020082F00000100AA0001 /* Web */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10020012F00000100AA0001 /* PiRemoteNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiRemoteNativeApp.swift; sourceTree = "<group>"; };
+		A10020022F00000100AA0001 /* ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModels.swift; sourceTree = "<group>"; };
+		A10020032F00000100AA0001 /* PiTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiTheme.swift; sourceTree = "<group>"; };
+		A10020042F00000100AA0001 /* PiTokens.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiTokens.generated.swift; sourceTree = "<group>"; };
+		A10020052F00000100AA0001 /* ChatScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScreen.swift; sourceTree = "<group>"; };
+		A10020062F00000100AA0001 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		A10020072F00000100AA0001 /* EmbeddedSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedSettingsView.swift; sourceTree = "<group>"; };
+		A100200A2F00000100AA0001 /* RelayEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayEngine.swift; sourceTree = "<group>"; };
+		A10020082F00000100AA0001 /* Web */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Web; sourceTree = "<group>"; };
+		A10020092F00000100AA0001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10020102F00000100AA0001 /* PiRemoteNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PiRemoteNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A10030012F00000100AA0001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A10040012F00000100AA0001 = {
+			isa = PBXGroup;
+			children = (
+				A10040022F00000100AA0001 /* PiRemoteNative */,
+				A10040092F00000100AA0001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A10040022F00000100AA0001 /* PiRemoteNative */ = {
+			isa = PBXGroup;
+			children = (
+				A10020092F00000100AA0001 /* Info.plist */,
+				A10020012F00000100AA0001 /* PiRemoteNativeApp.swift */,
+				A10040032F00000100AA0001 /* Models */,
+				A10040042F00000100AA0001 /* Theme */,
+				A10040052F00000100AA0001 /* Views */,
+				A10020082F00000100AA0001 /* Web */,
+			);
+			path = PiRemoteNative;
+			sourceTree = "<group>";
+		};
+		A10040032F00000100AA0001 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				A10020022F00000100AA0001 /* ChatModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		A10040042F00000100AA0001 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				A10020032F00000100AA0001 /* PiTheme.swift */,
+				A10020042F00000100AA0001 /* PiTokens.generated.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		A10040052F00000100AA0001 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				A10020052F00000100AA0001 /* ChatScreen.swift */,
+				A10020062F00000100AA0001 /* SidebarView.swift */,
+				A10020072F00000100AA0001 /* EmbeddedSettingsView.swift */,
+				A100200A2F00000100AA0001 /* RelayEngine.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		A10040092F00000100AA0001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10020102F00000100AA0001 /* PiRemoteNative.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A10050012F00000100AA0001 /* PiRemoteNative */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10090012F00000100AA0001 /* Build configuration list for PBXNativeTarget "PiRemoteNative" */;
+			buildPhases = (
+				A10030022F00000100AA0001 /* Sources */,
+				A10030012F00000100AA0001 /* Frameworks */,
+				A10030032F00000100AA0001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PiRemoteNative;
+			productName = PiRemoteNative;
+			productReference = A10020102F00000100AA0001 /* PiRemoteNative.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A10060012F00000100AA0001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					A10050012F00000100AA0001 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+				};
+			};
+			buildConfigurationList = A10090022F00000100AA0001 /* Build configuration list for PBXProject "PiRemoteNative" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = A10040012F00000100AA0001;
+			productRefGroup = A10040092F00000100AA0001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A10050012F00000100AA0001 /* PiRemoteNative */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A10030032F00000100AA0001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10010082F00000100AA0001 /* Web in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A10030022F00000100AA0001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10010012F00000100AA0001 /* PiRemoteNativeApp.swift in Sources */,
+				A10010022F00000100AA0001 /* ChatModels.swift in Sources */,
+				A10010032F00000100AA0001 /* PiTheme.swift in Sources */,
+				A10010042F00000100AA0001 /* PiTokens.generated.swift in Sources */,
+				A10010052F00000100AA0001 /* ChatScreen.swift in Sources */,
+				A10010062F00000100AA0001 /* SidebarView.swift in Sources */,
+				A10010072F00000100AA0001 /* EmbeddedSettingsView.swift in Sources */,
+				A10010092F00000100AA0001 /* RelayEngine.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A10070012F00000100AA0001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A10070022F00000100AA0001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A10070032F00000100AA0001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 29CD8KX636;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PiRemoteNative/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yifan.piremote.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A10070042F00000100AA0001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 29CD8KX636;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PiRemoteNative/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yifan.piremote.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A10090012F00000100AA0001 /* Build configuration list for PBXNativeTarget "PiRemoteNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10070032F00000100AA0001 /* Debug */,
+				A10070042F00000100AA0001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10090022F00000100AA0001 /* Build configuration list for PBXProject "PiRemoteNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10070012F00000100AA0001 /* Debug */,
+				A10070022F00000100AA0001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A10060012F00000100AA0001 /* Project object */;
+}

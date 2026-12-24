@@ -532,7 +532,7 @@
 }
 :root[data-pi-platform="ios"][data-pi-form-factor="tablet-compact"] [data-pi-settings-mobile] .sm-card {
   border: 1px solid var(--ios-stroke);
-  border-radius: 24px;
+  border-radius: 12px;
   corner-shape: round;
   background: var(--ios-surface);
   box-shadow: none;

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Settings · Pi-Remote</title>
+    <link rel="stylesheet" href="chatgpt-tokens.css" />
+    <style>
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        background: var(--pi-gpt-color-canvas);
+        color: var(--pi-gpt-color-ink);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+        font-size: var(--pi-gpt-font-size-base);
+        line-height: var(--pi-gpt-line-height-base);
+        padding: calc(14px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));
+        -webkit-font-smoothing: antialiased;
+      }
+      .topbar {
+        display: flex; align-items: center; gap: 12px;
+        padding: 4px 0 18px;
+      }
+      .topbar h1 {
+        margin: 0; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.02em;
+      }
+      .spacer { flex: 1; }
+      .pill-btn {
+        appearance: none; border: 0.5px solid var(--pi-gpt-color-stroke);
+        background: var(--pi-gpt-color-surface); color: var(--pi-gpt-color-ink);
+        border-radius: var(--pi-gpt-radius-control);
+        padding: 8px 14px; font: inherit; font-size: var(--pi-gpt-font-size-md); font-weight: 600;
+      }
+      .section-label {
+        margin: 20px 4px 8px; color: var(--pi-gpt-color-muted);
+        font-size: var(--pi-gpt-font-size-sm); font-weight: 600;
+      }
+      .card {
+        background: var(--pi-gpt-color-surface);
+        border: 0.5px solid var(--pi-gpt-color-stroke);
+        border-radius: var(--pi-gpt-radius-card);
+        overflow: hidden;
+      }
+      .row {
+        display: flex; align-items: center; gap: 12px;
+        padding: 12px 14px; min-height: 52px;
+      }
+      .row + .row { border-top: 0.5px solid var(--pi-gpt-color-stroke-soft); }
+      .row .label { font-size: var(--pi-gpt-font-size-base); font-weight: 500; }
+      .row .sub { margin-top: 2px; font-size: var(--pi-gpt-font-size-sm); color: var(--pi-gpt-color-muted); }
+      .row .value { color: var(--pi-gpt-color-muted); font-size: var(--pi-gpt-font-size-md); text-align: right; }
+      .row .chevron { color: var(--pi-gpt-color-muted); font-size: 14px; }
+      .segmented {
+        display: inline-flex; gap: 2px; padding: 3px;
+        background: var(--pi-gpt-color-surface-muted);
+        border: 0.5px solid var(--pi-gpt-color-stroke-soft);
+        border-radius: var(--pi-gpt-radius-control);
+      }
+      .segmented button {
+        appearance: none; border: 0; background: transparent;
+        color: var(--pi-gpt-color-muted); font: inherit; font-size: var(--pi-gpt-font-size-sm);
+        font-weight: 600; padding: 5px 10px; border-radius: var(--pi-gpt-radius-small);
+      }
+      .segmented button.active {
+        background: var(--pi-gpt-color-surface); color: var(--pi-gpt-color-ink);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+      }
+      .switch {
+        width: 48px; height: 30px; border-radius: 999px; border: 0;
+        background: var(--pi-gpt-color-stroke); position: relative; padding: 0;
+      }
+      .switch.on { background: var(--pi-gpt-color-accent); }
+      .switch::after {
+        content: ""; position: absolute; top: 2px; left: 2px;
+        width: 26px; height: 26px; border-radius: 50%;
+        background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        transition: transform 0.16s ease;
+      }
+      .switch.on::after { transform: translateX(18px); }
+      .note {
+        margin: 10px 4px 0; color: var(--pi-gpt-color-muted);
+        font-size: var(--pi-gpt-font-size-sm); line-height: 1.45;
+      }
+      .badge {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 4px 8px; border-radius: 999px;
+        background: var(--pi-gpt-color-accent-soft); color: var(--pi-gpt-color-accent-text);
+        font-size: var(--pi-gpt-font-size-xs); font-weight: 600;
+      }
+      .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pi-gpt-color-success); }
+      .code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: var(--pi-gpt-font-size-sm); }
+    </style>
+  </head>
+  <body>
+    <div class="topbar">
+      <h1>Settings</h1>
+      <span class="badge"><span class="dot"></span>WKWebView · shared tokens</span>
+      <span class="spacer"></span>
+      <button class="pill-btn" id="done">Done</button>
+    </div>
+
+    <div class="section-label">Session</div>
+    <div class="card">
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Model</div>
+          <div class="sub">Current session · Freehand-Kimi</div>
+        </div>
+        <div class="value">Pi 1.11</div>
+        <div class="chevron">›</div>
+      </div>
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Approval &amp; execution</div>
+          <div class="sub">Workspace scope · ask when needed</div>
+        </div>
+        <div class="value">Workspace</div>
+        <div class="chevron">›</div>
+      </div>
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Available tools</div>
+          <div class="sub">Only affects the current session</div>
+        </div>
+        <div class="value">8 tools</div>
+        <div class="chevron">›</div>
+      </div>
+    </div>
+
+    <div class="section-label">General</div>
+    <div class="card">
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Appearance</div>
+          <div class="sub">Shared token theme for SwiftUI + WebView</div>
+        </div>
+        <div class="segmented" id="theme-segment">
+          <button data-theme="system" class="active">Auto</button>
+          <button data-theme="light">Light</button>
+          <button data-theme="dark">Dark</button>
+        </div>
+      </div>
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Language</div>
+          <div class="sub">Follows the existing Pi-Remote preference</div>
+        </div>
+        <div class="value">English</div>
+        <div class="chevron">›</div>
+      </div>
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Approval gate</div>
+          <div class="sub">Native + WebView bridge demo</div>
+        </div>
+        <button class="switch on" role="switch" aria-checked="true" id="gate-switch"></button>
+      </div>
+    </div>
+
+    <div class="section-label">About this PoC</div>
+    <div class="card">
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Style source</div>
+          <div class="sub code">design/chatgpt-tokens.json</div>
+        </div>
+        <div class="value">v1</div>
+      </div>
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Radii</div>
+          <div class="sub">Cards 12px · segmented controls 8px · switches 50%</div>
+        </div>
+      </div>
+    </div>
+    <p class="note">This page runs existing HTML/CSS/JS logic inside WKWebView. Native SwiftUI reads the same generated tokens, and JS → Swift messages use <span class="code">window.webkit.messageHandlers.piNative</span>.</p>
+
+    <script>
+      function post(type, payload) {
+        try {
+          window.webkit.messageHandlers.piNative.postMessage(Object.assign({ type: type }, payload || {}));
+        } catch (err) {}
+      }
+
+      document.getElementById("done").addEventListener("click", function () {
+        post("close");
+      });
+
+      var gate = document.getElementById("gate-switch");
+      gate.addEventListener("click", function () {
+        var next = !gate.classList.contains("on");
+        gate.classList.toggle("on", next);
+        gate.setAttribute("aria-checked", next ? "true" : "false");
+        post("toggle", { name: "approvalGate", enabled: next });
+      });
+
+      var segment = document.getElementById("theme-segment");
+      var media = window.matchMedia("(prefers-color-scheme: dark)");
+      function applyTheme(value) {
+        if (value === "system") {
+          document.documentElement.removeAttribute("data-pi-theme");
+        } else {
+          document.documentElement.setAttribute("data-pi-theme", value);
+        }
+        Array.prototype.forEach.call(segment.querySelectorAll("button"), function (btn) {
+          btn.classList.toggle("active", btn.getAttribute("data-theme") === value);
+        });
+        post("theme", { value: value });
+      }
+      segment.addEventListener("click", function (event) {
+        var btn = event.target.closest("button[data-theme]");
+        if (!btn) return;
+        applyTheme(btn.getAttribute("data-theme"));
+      });
+      if (media.addEventListener) {
+        media.addEventListener("change", function () {
+          if (!document.documentElement.hasAttribute("data-pi-theme")) post("theme", { value: "system" });
+        });
+      }
+    </script>
+  </body>
+</html>

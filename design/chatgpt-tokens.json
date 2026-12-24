@@ -1,0 +1,90 @@
+{
+  "name": "pi-chatgpt-mobile",
+  "version": 1,
+  "description": "Single source of truth for the native SwiftUI client and embedded WebView pages. Values follow the measured ChatGPT iOS mobile palette and Pi-Remote's 12px/8px radius system.",
+  "radius": {
+    "card": 12,
+    "control": 12,
+    "small": 8,
+    "bubble": 20,
+    "composer": 28,
+    "pill": 999
+  },
+  "spacing": {
+    "xxs": 2,
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 20,
+    "xxl": 24,
+    "xxxl": 32
+  },
+  "fontSize": {
+    "xs": 11,
+    "sm": 13,
+    "md": 14,
+    "base": 16,
+    "lg": 19,
+    "xl": 24
+  },
+  "lineHeight": {
+    "tight": 21,
+    "base": 25
+  },
+  "fontWeight": {
+    "regular": 400,
+    "medium": 500,
+    "semibold": 600
+  },
+  "colors": {
+    "light": {
+      "canvas": "#FFFFFF",
+      "surface": "#F4F4F4",
+      "surfaceActive": "#E9E9EB",
+      "surfaceMuted": "#F7F7F8",
+      "stroke": "#D9D9DE",
+      "strokeSoft": "#ECECEF",
+      "ink": "#111113",
+      "ink2": "#2C2C2E",
+      "muted": "#6B6B70",
+      "accent": "#0095E8",
+      "accentHover": "#05A1F7",
+      "accentText": "#006FC9",
+      "accentSoft": "#0095E81A",
+      "userBubble": "#E9E9EB",
+      "userBubbleBorder": "#E9E9EB",
+      "composerBg": "#F4F4F4",
+      "codeBg": "#F7F7F8",
+      "codeHeader": "#F0F0F2",
+      "overlayMask": "#0F172A47",
+      "danger": "#D70015",
+      "success": "#248A3D",
+      "warning": "#B25000"
+    },
+    "dark": {
+      "canvas": "#000000",
+      "surface": "#303030",
+      "surfaceActive": "#2F2F2F",
+      "surfaceMuted": "#1C1C1E",
+      "stroke": "#4A4A4A",
+      "strokeSoft": "#3A3A3A",
+      "ink": "#FFFFFF",
+      "ink2": "#E5E5E5",
+      "muted": "#AFAFAF",
+      "accent": "#00A6F0",
+      "accentHover": "#14B3FA",
+      "accentText": "#63A8F8",
+      "accentSoft": "#63A8F829",
+      "userBubble": "#2F2F2F",
+      "userBubbleBorder": "#2F2F2F",
+      "composerBg": "#1F1F1F",
+      "codeBg": "#181818",
+      "codeHeader": "#1C1C1E",
+      "overlayMask": "#00000099",
+      "danger": "#FF453A",
+      "success": "#30D158",
+      "warning": "#FF9F0A"
+    }
+  }
+}
