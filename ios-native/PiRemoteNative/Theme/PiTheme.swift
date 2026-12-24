@@ -78,3 +78,49 @@ extension View {
         ))
     }
 }
+
+
+extension View {
+    /// Card surface for modal sheets: Liquid Glass on iOS 26, flat token surface on older iOS.
+    func piSheetCard(
+        _ colors: PiColorTokens,
+        radius: CGFloat = PiTokens.radiusCard,
+        interactive: Bool = false
+    ) -> some View {
+        piGlassSurface(
+            AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous)),
+            fallbackFill: colors.surfaceMuted,
+            fallbackStroke: colors.strokeSoft,
+            interactive: interactive
+        )
+    }
+
+    /// Sheet backdrop: translucent Liquid Glass material on iOS 26, opaque canvas on older iOS.
+    func piSheetBackdrop(_ colors: PiColorTokens) -> some View {
+        modifier(PiSheetBackdropModifier(colors: colors))
+    }
+}
+
+private struct PiSheetBackdropModifier: ViewModifier {
+    let colors: PiColorTokens
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .background(
+                    ZStack {
+                        Rectangle().fill(.ultraThinMaterial)
+                        colors.canvas.opacity(0.82)
+                    }
+                    .ignoresSafeArea()
+                )
+                .presentationBackground(.clear)
+                .presentationDragIndicator(.visible)
+        } else {
+            content
+                .background(colors.canvas.ignoresSafeArea())
+                .presentationDragIndicator(.visible)
+        }
+    }
+}

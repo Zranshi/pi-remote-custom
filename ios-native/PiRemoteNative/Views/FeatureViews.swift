@@ -33,19 +33,31 @@ struct PiSheetHeader: View {
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
-        HStack {
+        HStack(alignment: .center, spacing: 12) {
             Text(title)
-                .font(.system(size: PiTokens.fontSizeLg, weight: .bold))
+                .font(.system(size: 22, weight: .bold))
                 .foregroundColor(colors.ink)
                 .lineLimit(1)
-            Spacer()
-            Button(trailingTitle, action: onTrailing)
-                .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
-                .foregroundColor(colors.ink)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 0)
+            Button(action: onTrailing) {
+                Text(trailingTitle)
+                    .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                    .foregroundColor(colors.ink)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+            }
+            .buttonStyle(.plain)
+            .piGlassSurface(
+                AnyShape(Capsule()),
+                fallbackFill: colors.surface,
+                fallbackStroke: colors.strokeSoft,
+                interactive: true
+            )
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .padding(.bottom, 12)
     }
 }
 
@@ -69,8 +81,7 @@ struct PiEmptyStateView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(colors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
     }
 }
 
@@ -137,8 +148,7 @@ struct PiSearchView: View {
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
-            .background(colors.surfaceMuted)
-            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+            .piSheetCard(colors, radius: PiTokens.radiusControl)
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
 
@@ -263,7 +273,7 @@ struct PiSearchView: View {
                 .padding(.bottom, 24)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear { runSearch("") }
         .onChange(of: query) { next in
             let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -345,7 +355,7 @@ struct PiInboxView: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
     }
 
     private func inboxRow(_ row: BridgeInboxRow, colors: PiColorTokens) -> some View {
@@ -411,8 +421,7 @@ struct PiInboxView: View {
                     .foregroundColor(colors.ink)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 36)
-                    .background(colors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                    .piSheetCard(colors, radius: PiTokens.radiusSmall)
                     .buttonStyle(.plain)
                 }
                 .padding(.leading, 32)
@@ -509,7 +518,7 @@ struct PiScheduledView: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .sheet(isPresented: $showCreate) {
             PiScheduleCreateView().environmentObject(store)
         }
@@ -564,8 +573,7 @@ struct PiScheduledView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
     }
 
     private func toggleText(_ entry: BridgeSchedule) {
@@ -624,8 +632,7 @@ struct PiScheduleCreateView: View {
                         .scrollContentBackground(.hidden)
                         .padding(8)
                         .frame(minHeight: 100)
-                        .background(colors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusControl)
 
                     Picker("Schedule type", selection: $kind) {
                         Text("Once").tag("once")
@@ -649,8 +656,7 @@ struct PiScheduleCreateView: View {
                                 .font(.system(size: PiTokens.fontSizeMd))
                                 .padding(.horizontal, 10)
                                 .frame(height: 40)
-                                .background(colors.surfaceMuted)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                                .piSheetCard(colors, radius: PiTokens.radiusSmall)
                             Text("Minutes")
                                 .font(.system(size: PiTokens.fontSizeSm))
                                 .foregroundColor(colors.muted)
@@ -667,8 +673,7 @@ struct PiScheduleCreateView: View {
                                 .font(.system(size: PiTokens.fontSizeMd))
                                 .padding(.horizontal, 10)
                                 .frame(height: 40)
-                                .background(colors.surfaceMuted)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                                .piSheetCard(colors, radius: PiTokens.radiusSmall)
                         }
                     }
                     HStack(spacing: 8) {
@@ -680,8 +685,7 @@ struct PiScheduleCreateView: View {
                             .font(.system(size: PiTokens.fontSizeMd))
                             .padding(.horizontal, 10)
                             .frame(height: 40)
-                            .background(colors.surfaceMuted)
-                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                            .piSheetCard(colors, radius: PiTokens.radiusSmall)
                         Text("hours")
                             .font(.system(size: PiTokens.fontSizeSm))
                             .foregroundColor(colors.muted)
@@ -711,7 +715,7 @@ struct PiScheduleCreateView: View {
                 .padding(.bottom, 30)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
     }
 
     private func submit() {
@@ -796,7 +800,7 @@ struct PiDevicesView: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .sheet(item: $diagDevice) { device in
             PiHostDiagSheet(device: device).environmentObject(store)
         }
@@ -925,8 +929,7 @@ struct PiDevicesView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
         .padding(.horizontal, 16)
     }
 
@@ -1034,8 +1037,7 @@ struct PiDevicesView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
     }
 
     private func generatePairCode() {
@@ -1160,8 +1162,7 @@ struct PiUsageView: View {
                                     .foregroundColor(colors.muted)
                             }
                             .padding(12)
-                            .background(colors.surfaceMuted)
-                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            .piSheetCard(colors, radius: PiTokens.radiusCard)
                         }
                         if !summary.models.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
@@ -1183,8 +1184,7 @@ struct PiUsageView: View {
                                 }
                             }
                             .padding(12)
-                            .background(colors.surfaceMuted)
-                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            .piSheetCard(colors, radius: PiTokens.radiusCard)
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             if summary.streakLongest > 0 {
@@ -1232,7 +1232,7 @@ struct PiUsageView: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear { load(force: false) }
     }
 
@@ -1248,8 +1248,7 @@ struct PiUsageView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(colors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
     }
 
     private func load(force: Bool) {
@@ -1333,8 +1332,7 @@ struct PiNewChatView: View {
                                 }
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 46)
-                                .background(colors.surfaceMuted)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                                .piSheetCard(colors, radius: PiTokens.radiusControl)
                             }
                             .buttonStyle(.plain)
                             .disabled(!device.online || device.roomOnly)
@@ -1370,8 +1368,7 @@ struct PiNewChatView: View {
                                     }
                                     .padding(.horizontal, 12)
                                     .frame(minHeight: 44)
-                                    .background(colors.surfaceMuted)
-                                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                                    .piSheetCard(colors, radius: PiTokens.radiusControl)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -1382,8 +1379,7 @@ struct PiNewChatView: View {
                                 .textInputAutocapitalization(.never)
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 44)
-                                .background(colors.surfaceMuted)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                                .piSheetCard(colors, radius: PiTokens.radiusControl)
                         }
                         .padding(.horizontal, 16)
                     }
@@ -1414,7 +1410,7 @@ struct PiNewChatView: View {
                 .padding(.bottom, 30)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear {
             if selectedDeviceId.isEmpty {
                 let current = store.devices.first(where: { $0.id == store.selectedDeviceId && $0.online && !$0.roomOnly })
@@ -1498,8 +1494,7 @@ struct PiSessionInfoView: View {
                         if let hit = store.usage.cacheHitPercent { infoRow("Cache hit", "\(hit)%", colors: colors) }
                         if !store.roomId.isEmpty { infoRow("Session", store.roomId, colors: colors, mono: true, last: true) }
                     }
-                    .background(colors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                    .piSheetCard(colors, radius: PiTokens.radiusCard)
 
                     HStack(spacing: 10) {
                         Button {
@@ -1535,7 +1530,7 @@ struct PiSessionInfoView: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear {
             store.loadSessionInfo { branch, line in
                 self.branch = branch
@@ -1702,8 +1697,7 @@ struct PiSessionMenuView: View {
                             dismiss()
                         }
                     }
-                    .background(colors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                    .piSheetCard(colors, radius: PiTokens.radiusCard)
                     .padding(.horizontal, 16)
 
                     if showFork {
@@ -1748,8 +1742,7 @@ struct PiSessionMenuView: View {
                             }
                         }
                         .padding(12)
-                        .background(colors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
                         .padding(.horizontal, 16)
                     }
 
@@ -1803,15 +1796,14 @@ struct PiSessionMenuView: View {
                             .disabled(compacting)
                         }
                         .padding(12)
-                        .background(colors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
                         .padding(.horizontal, 16)
                     }
                 }
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .sheet(isPresented: $showInfo) {
             PiSessionInfoView().environmentObject(store)
         }
@@ -1996,7 +1988,7 @@ struct PiModelPickerView: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear {
             if !loaded {
                 loaded = true
@@ -2086,8 +2078,7 @@ struct PiQueueSheet: View {
                                 }
                                 .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(colors.surfaceMuted)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                                .piSheetCard(colors, radius: PiTokens.radiusCard)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -2143,8 +2134,7 @@ struct PiQueueSheet: View {
                                     }
                                     .padding(12)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(colors.surfaceMuted)
-                                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                                    .piSheetCard(colors, radius: PiTokens.radiusCard)
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -2160,7 +2150,7 @@ struct PiQueueSheet: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear { store.refreshQueue() }
         .sheet(isPresented: $showCreateSchedule) {
             PiScheduleCreateView().environmentObject(store)
@@ -2237,8 +2227,7 @@ struct PiQueueSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
     }
 
     @ViewBuilder
@@ -2255,8 +2244,7 @@ struct PiQueueSheet: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(colors.surfaceMuted)
-            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+            .piSheetCard(colors, radius: PiTokens.radiusCard)
         } else if editingId == item.id {
             VStack(alignment: .leading, spacing: 8) {
                 if editLoading {
@@ -2310,8 +2298,7 @@ struct PiQueueSheet: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(colors.surfaceMuted)
-            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+            .piSheetCard(colors, radius: PiTokens.radiusCard)
         } else {
             let meta: String = {
                 var parts: [String] = [item.segmentLabel, item.sourceLabel]
@@ -2354,8 +2341,7 @@ struct PiQueueSheet: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(colors.surfaceMuted)
-            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+            .piSheetCard(colors, radius: PiTokens.radiusCard)
         }
     }
 
@@ -2463,8 +2449,7 @@ struct PiTasksSheet: View {
                                 .padding(.vertical, 11)
                             }
                         }
-                        .background(colors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
                         .padding(.horizontal, 16)
                     } else if store.taskListUnavailable {
                         PiEmptyStateView(title: "Tasks unavailable", subtitle: "This session does not currently expose its task list.")
@@ -2503,8 +2488,7 @@ struct PiTasksSheet: View {
                                 }
                                 .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(colors.surfaceMuted)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                                .piSheetCard(colors, radius: PiTokens.radiusCard)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -2519,7 +2503,7 @@ struct PiTasksSheet: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
     }
 
     @ViewBuilder
@@ -2603,8 +2587,7 @@ struct PiExportSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                     }
-                    .background(colors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                    .piSheetCard(colors, radius: PiTokens.radiusCard)
                     .padding(.horizontal, 16)
                     HStack {
                         if let bytes = result.bytes {
@@ -2631,7 +2614,7 @@ struct PiExportSheet: View {
             }
             .padding(.top, 2)
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear { load() }
     }
 
@@ -2694,8 +2677,7 @@ struct PiTreeSheet: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 42)
-                .background(colors.surfaceMuted)
-                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                .piSheetCard(colors, radius: PiTokens.radiusControl)
                 .padding(.horizontal, 16)
 
                 HStack(spacing: 10) {
@@ -2779,8 +2761,7 @@ struct PiTreeSheet: View {
                                 }
                             }
                         }
-                        .background(colors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 28)
                     }
@@ -2793,7 +2774,7 @@ struct PiTreeSheet: View {
             }
             .padding(.top, 2)
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear { load() }
         .onChange(of: query) { _ in scheduleLoad() }
     }
@@ -2907,8 +2888,7 @@ struct PiHostDiagSheet: View {
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(colors.surfaceMuted)
-                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            .piSheetCard(colors, radius: PiTokens.radiusCard)
                             .padding(.horizontal, 16)
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Log tail")
@@ -2922,8 +2902,7 @@ struct PiHostDiagSheet: View {
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(colors.surfaceMuted)
-                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            .piSheetCard(colors, radius: PiTokens.radiusCard)
                             .padding(.horizontal, 16)
                             Button("Copy diagnostics") {
                                 UIPasteboard.general.string = diagnosticSummary(diag)
@@ -2944,7 +2923,7 @@ struct PiHostDiagSheet: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear { load() }
     }
 
@@ -2984,8 +2963,7 @@ struct PiHostDiagSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
         .padding(.horizontal, 16)
     }
 
@@ -3133,8 +3111,7 @@ struct PiMentionSheet: View {
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 40)
-                    .background(colors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                    .piSheetCard(colors, radius: PiTokens.radiusControl)
                     .padding(.horizontal, 16)
                     if !errorText.isEmpty {
                         Text(errorText)
@@ -3211,7 +3188,7 @@ struct PiMentionSheet: View {
                 .padding(.vertical, 8)
             }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear {
             loading = true
             store.loadMentionCandidates { files, message in
