@@ -19,6 +19,16 @@ import { createIdentityBackup, openIdentityBackup, parseIdentityBackup, serializ
 import { authorizedViewerRowsOf } from "@/pi/settings/pages/identityLogic"
 import { viewerIdentity as viewerIdentityFacade } from "@/relay/viewerIdentity"
 import type { PiAssistantItem, PiItem, PiToolBlock } from "@/components/pi/shared/types"
+import { sidebarSessionsOf, openSessionRow, type PiDeviceListedSession } from "@/pi/model/sidebarSource"
+import { inboxViewOf, openInboxEntry } from "@/pi/model/inboxView"
+import { scheduleStatusLine, scheduleDisplayText, scheduleCancelAction, type ScheduleCreateInput, type ScheduleEntry } from "@/relay/schedule"
+import { searchSessions, bodySearchPageOf, bodySearchErrorText, bodySearchTruncatedText, bodySearchPartialText, BODY_SEARCH_QUERY_MIN } from "@/shell/searchModel"
+import { forkMessagesOf } from "@/pi/model/dialogsData"
+import { forkTurnOf, forkEntryIdForTurn } from "@/pi/model/transcriptView"
+import { gitBranchOf, gitBranchText, cacheHitOf, sessionModelLine } from "@/pi/model/sessionInfo"
+import { newCid } from "@/relay/protocol"
+import { errorCode } from "@/relay/devices"
+import { compactionNumbersOf, compactionResultText } from "@/relay/compactionResult"
 
 type BridgeTool = {
   id: string
@@ -35,6 +45,7 @@ type BridgeSegment =
   | { kind: "tools"; tools: BridgeTool[] }
 
 type BridgeAssistant = {
+  key: string
   text: string
   isRunning: boolean
   durationMs: number | null
@@ -43,7 +54,7 @@ type BridgeAssistant = {
 
 type BridgeTurn = {
   id: string
-  user: { text: string; failed: string | null; status: string | null } | null
+  user: { key: string; text: string; failed: string | null; status: string | null } | null
   assistant: BridgeAssistant | null
 }
 
@@ -53,6 +64,107 @@ type BridgeRoom = {
   subtitle: string
   online: boolean
   busy: boolean
+  deviceId: string
+  enc: boolean | null
+  encReason: string | null
+}
+
+type BridgeDevice = {
+  id: string
+  name: string
+  platform: string
+  online: boolean
+  paired: boolean
+  bridgeOnline: boolean
+  latencyMs: number | null
+  projects: string[]
+  roomOnly: boolean
+}
+
+type BridgeSession = {
+  id: string
+  deviceId: string
+  deviceName: string
+  devicePlatform: string
+  title: string
+  cwd: string
+  firstMessage: string
+  online: boolean
+  busy: boolean
+  openable: boolean
+  messageCount: number
+  updatedAt: number
+  enc: boolean | null
+  encReason: string | null
+  current: boolean
+}
+
+type BridgeInboxRow = {
+  key: string
+  kind: string
+  subkind: string
+  title: string
+  detail: string
+  timeLabel: string
+  roomId: string
+  deviceId: string
+  at: number
+  dismissible: boolean
+  confirmDialogId: string
+}
+
+type BridgeInboxSection = {
+  kind: string
+  label: string
+  rows: BridgeInboxRow[]
+}
+
+type BridgeSchedule = {
+  id: string
+  roomId: string
+  roomTitle: string
+  displayText: string
+  hasText: boolean
+  status: string
+  state: string
+  segment: string
+  kind: string
+  nextAt: number
+  expireAt: number
+  at: number | null
+  intervalMs: number | null
+  maxFires: number | null
+  firedCount: number
+  lastError: string
+  deliveryUnknown: boolean
+  dispatching: boolean
+  cancelLabel: string
+  cancelable: boolean
+}
+
+type BridgeUsage = {
+  tokensTotal: number | null
+  tokensInput: number | null
+  tokensOutput: number | null
+  cacheRead: number | null
+  cacheWrite: number | null
+  contextTokens: number | null
+  contextWindow: number | null
+  contextPercent: number | null
+  cacheHitPercent: number | null
+}
+
+type BridgeModelMeta = {
+  provider: string
+  modelId: string
+  name: string
+}
+
+type BridgeHistory = {
+  status: string
+  error: string
+  truncated: boolean
+  historyIncomplete: boolean
 }
 
 type BridgeDialog = {
@@ -89,6 +201,25 @@ type BridgeState = {
   model: string
   thinkingLevel: string
   rooms: BridgeRoom[]
+  sessions: BridgeSession[]
+  devices: BridgeDevice[]
+  selectedDeviceId: string
+  currentTitle: string
+  currentCwd: string
+  currentDeviceId: string
+  currentDeviceName: string
+  currentDevicePlatform: string
+  currentEnc: boolean | null
+  currentEncReason: string | null
+  inbox: BridgeInboxSection[]
+  schedules: BridgeSchedule[]
+  usage: BridgeUsage
+  modelMeta: BridgeModelMeta | null
+  history: BridgeHistory
+  canManageDevices: boolean
+  pendingImageCount: number
+  sendMode: string
+  serverCaps: string[]
   turns: BridgeTurn[]
   dialogs: BridgeDialog[]
   activeDialogId: string
@@ -248,7 +379,7 @@ function bridgeAssistant(turn: Turn, turns: Turn[], index: number, running: bool
     durationMs = typeof ms === "number" && Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : null
   }
 
-  return { text, isRunning, durationMs, segments }
+  return { key: turn.rest.length ? (turn.rest[turn.rest.length - 1]?.key || "") : "", text, isRunning, durationMs, segments }
 }
 
 function buildRoom(room: (ReturnType<typeof useRelay>["rooms"])[number]): BridgeRoom {
@@ -260,6 +391,124 @@ function buildRoom(room: (ReturnType<typeof useRelay>["rooms"])[number]): Bridge
     subtitle: [cwdName, state].filter(Boolean).join(" · "),
     online: room.online,
     busy: room.busy,
+    deviceId: typeof (room as { deviceId?: unknown }).deviceId === "string" ? String((room as { deviceId?: unknown }).deviceId) : "",
+    enc: typeof room.enc === "boolean" ? room.enc : null,
+    encReason: typeof room.encReason === "string" ? room.encReason : null,
+  }
+}
+
+function buildSessions(relay: ReturnType<typeof useRelay>): { rows: BridgeSession[]; raw: PiDeviceListedSession[] } {
+  const raw = sidebarSessionsOf(relay.devices ?? [], relay.rooms ?? [], relay.sessionsByDevice ?? {}) as PiDeviceListedSession[]
+  const deviceById = new Map((relay.devices ?? []).map((device) => [device.id, device]))
+  const roomById = new Map((relay.rooms ?? []).map((room) => [room.id, room]))
+  const rows = raw.map((row) => {
+    const device = deviceById.get(row.deviceId)
+    const room = roomById.get(row.id)
+    return {
+      id: row.id,
+      deviceId: row.deviceId,
+      deviceName: device?.name || "",
+      devicePlatform: device?.platform || "",
+      title: row.title,
+      cwd: row.cwd || room?.cwd || "",
+      firstMessage: row.firstMessage || "",
+      online: !!row.online,
+      busy: !!row.busy,
+      openable: !!row.openable,
+      messageCount: typeof row.messageCount === "number" ? row.messageCount : 0,
+      updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : 0,
+      enc: typeof row.enc === "boolean" ? row.enc : null,
+      encReason: typeof row.encReason === "string" ? row.encReason : null,
+      current: row.id === relay.roomId,
+    }
+  })
+  return { rows, raw }
+}
+
+function buildInbox(relay: ReturnType<typeof useRelay>, sessions: PiDeviceListedSession[]): BridgeInboxSection[] {
+  const sections = inboxViewOf({
+    entries: (relay.inbox ?? []) as Parameters<typeof inboxViewOf>[0]["entries"],
+    rooms: relay.rooms ?? [],
+    sessions: sessions as unknown as Parameters<typeof inboxViewOf>[0]["sessions"],
+    devices: relay.devices ?? [],
+    now: Date.now(),
+  })
+  return sections.map((section) => ({
+    kind: section.kind,
+    label: section.label,
+    rows: section.rows.map((row) => ({
+      key: row.key,
+      kind: row.entry.kind,
+      subkind: row.entry.subkind,
+      title: row.title,
+      detail: row.detail,
+      timeLabel: row.timeLabel,
+      roomId: row.entry.roomId,
+      deviceId: row.entry.deviceId || "",
+      at: row.entry.at,
+      dismissible: row.dismissible,
+      confirmDialogId: row.confirm?.dialogId || "",
+    })),
+  }))
+}
+
+function buildSchedules(relay: ReturnType<typeof useRelay>, sessions: BridgeSession[]): BridgeSchedule[] {
+  const now = Date.now()
+  const roomById = new Map((relay.rooms ?? []).map((room) => [room.id, room]))
+  const sessionById = new Map(sessions.map((row) => [row.id, row]))
+  const out: BridgeSchedule[] = []
+  const map = (relay.schedulesByRoom ?? {}) as Record<string, ScheduleEntry[] | undefined>
+  for (const [roomId, list] of Object.entries(map)) {
+    const title = roomById.get(roomId) ? roomTitle(roomById.get(roomId)!) : sessionById.get(roomId)?.title || roomId
+    for (const entry of list || []) {
+      const cancel = scheduleCancelAction(entry)
+      out.push({
+        id: entry.id,
+        roomId: entry.roomId || roomId,
+        roomTitle: title,
+        displayText: scheduleDisplayText(entry),
+        hasText: entry.hasText === true,
+        status: scheduleStatusLine(entry, now),
+        state: entry.state,
+        segment: entry.segment,
+        kind: entry.kind,
+        nextAt: entry.nextAt,
+        expireAt: entry.expireAt,
+        at: typeof entry.at === "number" ? entry.at : null,
+        intervalMs: typeof entry.intervalMs === "number" ? entry.intervalMs : null,
+        maxFires: typeof entry.maxFires === "number" ? entry.maxFires : null,
+        firedCount: entry.firedCount,
+        lastError: entry.lastError || "",
+        deliveryUnknown: entry.deliveryUnknown === true,
+        dispatching: entry.dispatching === true,
+        cancelLabel: cancel.text,
+        cancelable: entry.state === "armed" && !(entry.kind === "once" && entry.dispatching),
+      })
+    }
+  }
+  out.sort((a, b) => a.nextAt - b.nextAt)
+  return out
+}
+
+function numOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+function buildUsage(relay: ReturnType<typeof useRelay>): BridgeUsage {
+  const usage = (relay.usage ?? {}) as {
+    tokens?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; total?: number }
+    contextUsage?: { tokens?: number | null; contextWindow?: number; percent?: number | null } | null
+  }
+  return {
+    tokensTotal: numOrNull(usage.tokens?.total),
+    tokensInput: numOrNull(usage.tokens?.input),
+    tokensOutput: numOrNull(usage.tokens?.output),
+    cacheRead: numOrNull(usage.tokens?.cacheRead),
+    cacheWrite: numOrNull(usage.tokens?.cacheWrite),
+    contextTokens: numOrNull(usage.contextUsage?.tokens),
+    contextWindow: numOrNull(usage.contextUsage?.contextWindow),
+    contextPercent: numOrNull(usage.contextUsage?.percent),
+    cacheHitPercent: cacheHitOf(usage.tokens ?? null),
   }
 }
 
@@ -268,10 +517,26 @@ function buildState(relay: ReturnType<typeof useRelay>): BridgeState {
   const turns = splitTurns(rawItems) as unknown as Turn[]
   const busy = !!relay.busy
   const activeTurn = busy ? runningTurnOf(turns, true) : -1
+  const sessionData = buildSessions(relay)
+  const roomById = new Map((relay.rooms ?? []).map((room) => [room.id, room]))
+  const deviceById = new Map((relay.devices ?? []).map((device) => [device.id, device]))
+  const currentRoom = relay.roomId ? roomById.get(relay.roomId) ?? null : null
+  const currentRow = relay.roomId ? sessionData.rows.find((row) => row.id === relay.roomId) ?? null : null
+  const currentDeviceId = currentRow?.deviceId || (typeof (currentRoom as { deviceId?: unknown } | null)?.deviceId === "string" ? String((currentRoom as { deviceId?: string }).deviceId) : "")
+  const currentDevice = currentDeviceId ? deviceById.get(currentDeviceId) ?? null : null
+  const historyRaw = relay.history && typeof relay.history === "object" ? relay.history : null
+  const history = historyRaw && historyRaw.room === relay.roomId
+    ? { status: historyRaw.status || "done", error: historyRaw.error || "", truncated: historyRaw.truncated === true, historyIncomplete: historyRaw.historyIncomplete === true }
+    : { status: "done", error: "", truncated: false, historyIncomplete: false }
+  const modelMetaRaw = relay.modelMeta && typeof relay.modelMeta === "object" ? relay.modelMeta as { provider?: unknown; modelId?: unknown; name?: unknown } : null
+  const modelMeta = modelMetaRaw
+    ? { provider: typeof modelMetaRaw.provider === "string" ? modelMetaRaw.provider : "", modelId: typeof modelMetaRaw.modelId === "string" ? modelMetaRaw.modelId : "", name: typeof modelMetaRaw.name === "string" ? modelMetaRaw.name : "" }
+    : null
 
   const bridgeTurns: BridgeTurn[] = turns.map((turn, index) => {
     const user = turn.user
       ? {
+          key: turn.user.key || "",
           text: turn.user.text,
           failed: typeof turn.user.failed === "string" && turn.user.failed ? turn.user.failed : null,
           status: typeof turn.user.status === "string" ? turn.user.status : null,
@@ -299,6 +564,35 @@ function buildState(relay: ReturnType<typeof useRelay>): BridgeState {
     model: typeof relay.model === "string" ? relay.model : "",
     thinkingLevel: typeof relay.thinkingLevel === "string" ? relay.thinkingLevel : "",
     rooms: (relay.rooms ?? []).map(buildRoom),
+    sessions: sessionData.rows,
+    devices: (relay.devices ?? []).map((device) => ({
+      id: device.id,
+      name: device.name || device.id,
+      platform: device.platform || "",
+      online: !!device.online,
+      paired: !!device.paired,
+      bridgeOnline: device.bridgeOnline !== false,
+      latencyMs: numOrNull(device.latencyMs),
+      projects: Array.isArray(device.projects) ? device.projects.filter((item): item is string => typeof item === "string") : [],
+      roomOnly: device.roomOnly === true,
+    })),
+    selectedDeviceId: relay.selectedDeviceId || "",
+    currentTitle: (currentRoom ? roomTitle(currentRoom) : currentRow?.title || ""),
+    currentCwd: currentRoom?.cwd || currentRow?.cwd || "",
+    currentDeviceId,
+    currentDeviceName: currentDevice?.name || currentRow?.deviceName || "",
+    currentDevicePlatform: currentDevice?.platform || currentRow?.devicePlatform || "",
+    currentEnc: typeof currentRoom?.enc === "boolean" ? currentRoom.enc : typeof currentRow?.enc === "boolean" ? currentRow.enc : null,
+    currentEncReason: typeof currentRoom?.encReason === "string" ? currentRoom.encReason : typeof currentRow?.encReason === "string" ? currentRow.encReason : null,
+    inbox: buildInbox(relay, sessionData.raw),
+    schedules: buildSchedules(relay, sessionData.rows),
+    usage: buildUsage(relay),
+    modelMeta,
+    history,
+    canManageDevices: relay.canManageDevices === true,
+    pendingImageCount: Array.isArray(relay.pendingImages) ? relay.pendingImages.length : 0,
+    sendMode: typeof relay.sendMode === "string" ? relay.sendMode : "steer",
+    serverCaps: Array.isArray(relay.serverCaps) ? relay.serverCaps.filter((item): item is string => typeof item === "string") : [],
     turns: bridgeTurns,
     dialogs: bridgeDialogs(relay),
     activeDialogId: bridgeDialogs(relay).find((dialog) => dialog.answerable)?.dialogId || bridgeDialogs(relay)[0]?.dialogId || "",
@@ -499,6 +793,324 @@ async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, ar
       relay.retryViewerIdentityAuth()
       return { ok: true }
     }
+    case "openSession": {
+      const id = String(args.roomId || "")
+      const deviceId = String(args.deviceId || "")
+      if (!id) throw new Error("Missing session id")
+      const data = buildSessions(relay)
+      const row = data.raw.find((item) => item.id === id && (!deviceId || item.deviceId === deviceId))
+      if (row) {
+        openSessionRow(relay, row, () => {})
+        return { ok: true }
+      }
+      if (deviceId && deviceId !== relay.selectedDeviceId) relay.selectDevice(deviceId)
+      relay.selectRoom(id)
+      return { ok: true }
+    }
+    case "selectDevice": {
+      const deviceId = String(args.deviceId || "")
+      if (!deviceId) throw new Error("Missing device id")
+      relay.selectDevice(deviceId)
+      return { ok: true }
+    }
+    case "newSession": {
+      const deviceId = String(args.deviceId || relay.selectedDeviceId || "")
+      const cwd = String(args.cwd || "").trim()
+      if (!deviceId) throw new Error("Select a device first")
+      if (!cwd) throw new Error("Select a folder first")
+      if (deviceId !== relay.selectedDeviceId) relay.selectDevice(deviceId)
+      const result = (await relay.createSession(cwd)) as { ok?: boolean; alreadyRunning?: boolean; roomId?: string; error?: string; launchId?: string; tmuxSession?: string } | null | undefined
+      if (result?.alreadyRunning && result.roomId) relay.selectRoom(result.roomId)
+      return {
+        ok: result?.ok !== false,
+        alreadyRunning: result?.alreadyRunning === true,
+        roomId: result?.roomId || "",
+        error: result?.error || "",
+        launchId: result?.launchId || "",
+        tmuxSession: result?.tmuxSession || "",
+      }
+    }
+    case "renameSession": {
+      const name = String(args.name || "").trim()
+      if (!name) throw new Error("Enter a session name")
+      await relay.runCommand("set_session_name", { name })
+      return { ok: true }
+    }
+    case "cloneSession": {
+      await relay.runCommand("clone")
+      return { ok: true }
+    }
+    case "compactSession": {
+      const customInstructions = String(args.customInstructions || "").trim()
+      const data = await relay.runCommand("compact", customInstructions ? { customInstructions } : {})
+      const numbers = compactionNumbersOf(data)
+      return {
+        text: compactionResultText(numbers),
+        tokensBefore: numbers?.tokensBefore ?? null,
+        estimatedTokensAfter: numbers?.estimatedTokensAfter ?? null,
+      }
+    }
+    case "regenerate": {
+      await relay.runCommand("regenerate")
+      return { ok: true }
+    }
+    case "getForkMessages": {
+      const data = await relay.runCommand("get_fork_messages")
+      return { messages: forkMessagesOf(data) }
+    }
+    case "forkMessage": {
+      const entryId = String(args.entryId || "")
+      if (!entryId) throw new Error("Select a message first")
+      const data = await relay.runCommand("fork", { entryId, position: "before" })
+      const text = data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string" ? String((data as { text: string }).text) : ""
+      return { ok: true, text }
+    }
+    case "forkReply": {
+      const key = String(args.key || "")
+      if (!key) throw new Error("Could not locate this turn in the session tree")
+      const rawItems = piItemsOf((relay.transcript?.items ?? []) as Parameters<typeof piItemsOf>[0]) as unknown as PiItem[]
+      const target = forkTurnOf(rawItems as never, key)
+      if (!target) throw new Error("Could not locate this turn in the session tree")
+      if (target.isLatest) {
+        await relay.runCommand("clone")
+      } else {
+        const tree = await relay.runCommand("get_tree")
+        const entryId = forkEntryIdForTurn(tree as never, target)
+        if (!entryId) throw new Error("Could not locate this turn in the session tree")
+        await relay.runCommand("fork", { entryId, position: "at" })
+      }
+      return { ok: true }
+    }
+    case "retryUser": {
+      if (!relay.retryReady) throw new Error("The session is not ready to retry yet")
+      const text = String(args.text || "")
+      const key = String(args.key || "")
+      if (!key) throw new Error("This message cannot be retried")
+      await relay.sendText(text, key)
+      return { ok: true }
+    }
+    case "dismissInbox": {
+      relay.dismissInbox(String(args.key || ""), Number(args.at || 0))
+      return { ok: true }
+    }
+    case "openInboxRow": {
+      const key = String(args.key || "")
+      const entries = (relay.inbox ?? []) as Parameters<typeof openInboxEntry>[1][]
+      const entry = entries.find((item) => item.key === key)
+      if (!entry) throw new Error("This inbox entry is no longer available")
+      openInboxEntry({
+        selectedDeviceId: relay.selectedDeviceId ?? null,
+        roomId: relay.roomId || "",
+        selectDevice: (id) => relay.selectDevice(id),
+        selectRoom: (id) => relay.selectRoom(id),
+      }, entry)
+      if (entry.subkind === "turn") {
+        const at = entry.at
+        window.setTimeout(() => {
+          relay.dismissInbox(key, at, entry.roomId)
+        }, 700)
+      }
+      return { ok: true }
+    }
+    case "answerDialogTo": {
+      const roomId = String(args.roomId || relay.roomId || "")
+      const dialogId = String(args.dialogId || "")
+      const answer: Record<string, unknown> = { action: String(args.action || "") }
+      if (args.value !== undefined) answer.value = args.value
+      if (Array.isArray(args.values)) answer.values = args.values.filter((item): item is string => typeof item === "string")
+      if (typeof args.note === "string" && args.note) answer.note = args.note
+      const result = await relay.sendDialogAnswerTo(roomId, dialogId, answer as never)
+      if (result === "error") throw new Error("Failed to send answer. Please try again")
+      if (result === "gone") throw new Error("This prompt was already handled or closed")
+      return { ok: true }
+    }
+    case "cancelSchedule": {
+      await relay.cancelSchedule(String(args.scheduleId || ""))
+      return { ok: true }
+    }
+    case "createSchedule": {
+      const text = String(args.text || "").trim()
+      if (!text) throw new Error("Enter the content to schedule first")
+      const kind = args.kind === "every" ? "every" : "once"
+      const segment = args.segment === "follow_up" ? "follow_up" : "steer"
+      const input: ScheduleCreateInput = { text, segment, kind, creationKey: newCid() }
+      if (kind === "once") {
+        const at = Number(args.at || 0)
+        if (!Number.isFinite(at) || at <= Date.now()) throw new Error("Select a time in the future")
+        input.at = at
+      } else {
+        const minutes = Number(args.minutes || 0)
+        if (!Number.isFinite(minutes) || minutes < 1) throw new Error("Interval must be at least 1 minute")
+        input.intervalMs = Math.round(minutes * 60000)
+      }
+      const maxFires = Number(args.maxFires || 0)
+      if (Number.isFinite(maxFires) && maxFires > 0) input.maxFires = Math.round(maxFires)
+      const expireHours = Number(args.expireHours || 0)
+      if (Number.isFinite(expireHours) && expireHours > 0) input.expireAt = Date.now() + expireHours * 3600000
+      const entry = await relay.createSchedule(input)
+      return { ok: true, id: entry?.id || "" }
+    }
+    case "fetchScheduleText": {
+      const text = await relay.fetchScheduleText(String(args.id || ""))
+      if (text == null) throw new Error("Could not load the message. Select it to retry.")
+      return { text }
+    }
+    case "search": {
+      const query = String(args.query || "").trim()
+      const data = buildSessions(relay)
+      const titles = searchSessions(data.rows, query).map((row) => ({
+        id: row.id,
+        deviceId: row.deviceId,
+        deviceName: row.deviceName,
+        devicePlatform: row.devicePlatform,
+        title: row.title,
+        cwd: row.cwd,
+        firstMessage: row.firstMessage,
+        online: row.online,
+        busy: row.busy,
+        openable: row.openable,
+        messageCount: row.messageCount,
+        updatedAt: row.updatedAt,
+        enc: row.enc,
+        encReason: row.encReason,
+        current: row.current,
+      }))
+      let body = { results: [] as { session: string; id: string; title: string; cwd: string; matchCount: number; snippets: string[] }[], error: "", truncatedText: "", partialText: "" }
+      if (query.length >= BODY_SEARCH_QUERY_MIN) {
+        try {
+          const raw = await relay.searchSessionBodies(query)
+          const page = bodySearchPageOf(raw)
+          if (!page) {
+            body.error = "Incorrect response format"
+          } else {
+            body.results = page.results.map((hit) => ({
+              session: hit.session,
+              id: hit.id,
+              title: hit.title,
+              cwd: hit.cwd,
+              matchCount: hit.matchCount,
+              snippets: hit.snippets.map((item) => item.text),
+            }))
+            body.truncatedText = page.truncated ? bodySearchTruncatedText(page) : ""
+            body.partialText = bodySearchPartialText(page) || ""
+          }
+        } catch (error) {
+          body.error = bodySearchErrorText(errorCode(error), errorText(error))
+        }
+      }
+      return { query, titles, body }
+    }
+    case "openSearchHit": {
+      const id = String(args.id || "")
+      const sessionPath = String(args.session || "")
+      const title = String(args.title || "")
+      const cwd = String(args.cwd || "")
+      const deviceId = String(args.deviceId || relay.selectedDeviceId || "")
+      const data = buildSessions(relay)
+      const norm = (value: string) => value.replace(/\\/g, "/")
+      const known = data.raw.find((row) => row.id === id || (!!row.path && norm(row.path) === norm(sessionPath)))
+      if (known) {
+        openSessionRow(relay, known, () => {})
+        return { ok: true }
+      }
+      const online = (relay.rooms ?? []).some((room) => room.id === id && room.online)
+      const synthetic: PiDeviceListedSession = {
+        id: id || sessionPath,
+        title: title || id || sessionPath,
+        path: sessionPath,
+        cwd,
+        online,
+        busy: false,
+        viewers: 0,
+        messageCount: 0,
+        updatedAt: Date.now(),
+        openable: online,
+        deviceId,
+      }
+      openSessionRow(relay, synthetic, () => {})
+      return { ok: true }
+    }
+    case "loadUsage": {
+      const deviceId = String(args.deviceId || relay.selectedDeviceId || "")
+      if (!deviceId) return { available: false, reason: "no_data", stale: false, snapshot: null }
+      const frame = (await relay.getUsage(deviceId, { force: args.force === true })) as {
+        type?: string
+        available?: boolean
+        reason?: string
+        stale?: boolean
+        receivedAt?: number
+        snapshot?: {
+          generatedAt?: number
+          timezone?: { id?: string; offsetMinutes?: number }
+          range?: unknown
+          summary?: unknown
+          coverage?: unknown
+          days?: unknown[]
+          deviceId?: string
+        }
+      } | null
+      if (!frame || frame.type !== "usage_snapshot" || typeof frame.available !== "boolean") {
+        throw new Error("Incorrect response format (usage_snapshot frame is incomplete)")
+      }
+      if (!frame.available || !frame.snapshot) {
+        return { available: false, reason: frame.reason || "no_data", stale: frame.stale === true, snapshot: null }
+      }
+      const days = Array.isArray(frame.snapshot.days) ? frame.snapshot.days.slice(-60) : []
+      return {
+        available: true,
+        reason: "",
+        stale: frame.stale === true,
+        receivedAt: typeof frame.receivedAt === "number" ? frame.receivedAt : null,
+        snapshot: {
+          generatedAt: typeof frame.snapshot.generatedAt === "number" ? frame.snapshot.generatedAt : null,
+          timezone: frame.snapshot.timezone || null,
+          range: frame.snapshot.range || null,
+          summary: frame.snapshot.summary || null,
+          coverage: frame.snapshot.coverage || null,
+          days,
+        },
+      }
+    }
+    case "loadSessionInfo": {
+      let branch: string | null = null
+      if (relay.roomId && relay.authed && relay.online) {
+        try {
+          const reply = await relay.runCommand("get_git_branch")
+          branch = gitBranchText(gitBranchOf(reply))
+        } catch {
+          branch = null
+        }
+      }
+      const meta = relay.modelMeta && typeof relay.modelMeta === "object" ? relay.modelMeta as { name?: string; modelId?: string } : null
+      return {
+        branch,
+        modelLine: sessionModelLine(meta, relay.model, relay.thinkingLevel),
+      }
+    }
+    case "addImages": {
+      const incoming = Array.isArray(args.images)
+        ? args.images.flatMap((item) => {
+            if (!item || typeof item !== "object") return []
+            const rec = item as Record<string, unknown>
+            const data = typeof rec.data === "string" ? rec.data : ""
+            const mimeType = typeof rec.mimeType === "string" ? rec.mimeType : "image/jpeg"
+            return data ? [{ data, mimeType }] : []
+          })
+        : []
+      if (!incoming.length) throw new Error("No image selected")
+      const accepted = relay.addPendingImages(incoming)
+      if (!accepted) throw new Error("The image could not be attached (too large or unsupported)")
+      return { accepted }
+    }
+    case "removeImage": {
+      const index = Number(args.index)
+      if (Number.isInteger(index)) relay.removePendingImage(index)
+      return { ok: true }
+    }
+    case "clearImages": {
+      relay.clearPendingImages()
+      return { ok: true }
+    }
     default:
       throw new Error(`Unknown RPC method: ${method}`)
   }
@@ -535,9 +1147,10 @@ function NativeBridge() {
             if (command.roomId) r.selectRoom(command.roomId)
             return
           case "send": {
-            const text = String(command.text || "").trim()
-            if (!text) return
-            void Promise.resolve(r.sendText(text)).catch((error: unknown) => {
+            const text = String(command.text || "")
+            if (!text.trim() && (!Array.isArray(r.pendingImages) || r.pendingImages.length === 0)) return
+            r.setDraft(text)
+            void Promise.resolve(r.sendText()).catch((error: unknown) => {
               post({ type: "command_error", command: "send", message: error instanceof Error ? error.message : String(error) })
             })
             return
@@ -605,6 +1218,23 @@ function NativeBridge() {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    const r = relay
+    if (!r.authed || !r.roomId || !Array.isArray(r.inbox)) return
+    if (!Array.isArray(r.serverCaps) || !r.serverCaps.includes("inbox.read")) return
+    const entry = r.inbox.find((row) => row.roomId === r.roomId && row.subkind === "turn")
+    if (!entry) return
+    const roomId = r.roomId
+    const at = entry.at
+    const key = entry.key
+    const timer = window.setTimeout(() => {
+      const cur = relayRef.current
+      if (cur.roomId !== roomId) return
+      cur.dismissInbox(key, at, roomId)
+    }, 600)
+    return () => window.clearTimeout(timer)
+  }, [relay.roomId, relay.inbox, relay.authed, relay.serverCaps])
 
   useEffect(() => {
     if (timerRef.current !== null) return

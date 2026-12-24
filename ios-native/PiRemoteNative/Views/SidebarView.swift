@@ -8,21 +8,21 @@ struct SidebarRoom: Identifiable, Equatable {
 }
 
 struct SidebarView: View {
+    @EnvironmentObject private var store: RelayChatStore
     @Environment(\.colorScheme) private var colorScheme
-    let rooms: [SidebarRoom]
-    let onSelect: (SidebarRoom) -> Void
-    let onNewChat: () -> Void
+    let onClose: () -> Void
+    let onOpenSearch: () -> Void
+    let onOpenInbox: () -> Void
+    let onOpenScheduled: () -> Void
+    let onOpenDevices: () -> Void
+    let onOpenUsage: () -> Void
+    let onOpenNewChat: () -> Void
     let onSettings: () -> Void
     let onConnection: () -> Void
 
-    private let navItems: [(icon: String, title: String)] = [
-        ("bubble.left.and.bubble.right", "Chats"),
-        ("clock", "Scheduled"),
-        ("desktopcomputer", "Devices"),
-        ("slider.horizontal.3", "Customize"),
-        ("wifi", "Connection"),
-        ("chart.bar", "Usage")
-    ]
+    private var inboxBadge: Int {
+        store.inboxSections.reduce(0) { $0 + $1.rows.count }
+    }
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
@@ -30,12 +30,12 @@ struct SidebarView: View {
             HStack {
                 Text("Pi-Remote")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(colors.ink)
+                    .foregroundColor(colors.ink)
                 Spacer()
-                Button(action: onSettings) {
+                Button(action: onOpenSearch) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(colors.ink)
+                        .foregroundColor(colors.ink)
                         .frame(width: 40, height: 40)
                         .piGlassSurface(AnyShape(Circle()), fallbackFill: colors.surface, fallbackStroke: colors.stroke, interactive: true)
                 }
@@ -44,103 +44,52 @@ struct SidebarView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
-            .padding(.bottom, 18)
-
-            VStack(spacing: 2) {
-                ForEach(navItems, id: \.title) { item in
-                    Button {
-                        if item.title == "Customize" { onSettings() }
-                        if item.title == "Connection" { onConnection() }
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: 18, weight: .medium))
-                                .frame(width: 26)
-                                .foregroundStyle(colors.ink)
-                            Text(item.title)
-                                .font(.system(size: PiTokens.fontSizeBase))
-                                .foregroundStyle(colors.ink)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 46)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 8)
+            .padding(.bottom, 14)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    sectionLabel("Pinned", colors: colors)
-                    Button {} label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "bubble.left")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(colors.ink)
-                                .frame(width: 22)
-                            Text("Pi-Remote 使用小贴士")
-                                .font(.system(size: PiTokens.fontSizeBase))
-                                .foregroundStyle(colors.ink)
-                                .lineLimit(1)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 42)
-                        .contentShape(Rectangle())
+                    VStack(spacing: 2) {
+                        navRow(icon: "bubble.left.and.bubble.right", title: "Chats", colors: colors, action: onClose)
+                        navRow(icon: "tray", title: "Inbox", badge: inboxBadge, colors: colors, action: onOpenInbox)
+                        navRow(icon: "clock", title: "Scheduled", colors: colors, action: onOpenScheduled)
+                        navRow(icon: "desktopcomputer", title: "Devices", colors: colors, action: onOpenDevices)
+                        navRow(icon: "chart.bar", title: "Usage", colors: colors, action: onOpenUsage)
+                        navRow(icon: "slider.horizontal.3", title: "Customize", colors: colors, action: onSettings)
+                        navRow(icon: "wifi", title: "Connection", colors: colors, action: onConnection)
                     }
-                    .buttonStyle(.plain)
                     .padding(.horizontal, 8)
 
                     sectionLabel("Recents", colors: colors)
                     VStack(spacing: 4) {
-                        ForEach(rooms) { room in
-                            Button {
-                                onSelect(room)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "bubble.left")
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(colors.ink)
-                                        .frame(width: 22)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(room.title)
-                                            .font(.system(size: PiTokens.fontSizeBase, weight: room.active ? .semibold : .regular))
-                                            .foregroundStyle(colors.ink)
-                                            .lineLimit(1)
-                                        Text(room.subtitle)
-                                            .font(.system(size: PiTokens.fontSizeXs))
-                                            .foregroundStyle(colors.muted)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(room.active ? colors.surfaceActive : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
+                        if store.sessions.isEmpty {
+                            Text(store.authed ? "No sessions yet" : "Connect to see sessions")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 8)
+                        }
+                        ForEach(store.sessions) { row in
+                            sessionRow(row, colors: colors)
                         }
                     }
                     .padding(.horizontal, 8)
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
+                .padding(.bottom, 12)
             }
 
             Spacer(minLength: 8)
 
             HStack {
-                Button(action: onNewChat) {
+                Button(action: onOpenNewChat) {
                     HStack(spacing: 8) {
                         Image(systemName: "square.and.pencil")
                             .font(.system(size: 16, weight: .semibold))
-                        Text("Chat")
+                        Text("New chat")
                             .font(.system(size: PiTokens.fontSizeBase, weight: .semibold))
                     }
-                    .foregroundStyle(colors.canvas)
-                    .padding(.horizontal, 18)
+                    .foregroundColor(colors.canvas)
+                    .padding(.horizontal, 16)
                     .frame(height: 46)
                     .piGlassSurface(AnyShape(Capsule()), fallbackFill: colors.ink, fallbackStroke: .clear, interactive: true, tint: colors.ink)
                 }
@@ -151,7 +100,7 @@ struct SidebarView: View {
                 Button(action: onSettings) {
                     Text("π")
                         .font(.system(size: 19, weight: .bold, design: .serif))
-                        .foregroundStyle(.white)
+                        .foregroundColor(.white)
                         .frame(width: 42, height: 42)
                         .piGlassSurface(AnyShape(Circle()), fallbackFill: Color(hex: "#8A6A2F"), fallbackStroke: .clear, interactive: true, tint: Color(hex: "#8A6A2F"))
                 }
@@ -164,10 +113,83 @@ struct SidebarView: View {
         .background(colors.canvas.ignoresSafeArea())
     }
 
+    private func navRow(icon: String, title: String, badge: Int = 0, colors: PiColorTokens, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 26)
+                    .foregroundColor(colors.ink)
+                Text(title)
+                    .font(.system(size: PiTokens.fontSizeBase))
+                    .foregroundColor(colors.ink)
+                Spacer()
+                if badge > 0 {
+                    Text("\(badge)")
+                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                        .foregroundColor(colors.canvas)
+                        .padding(.horizontal, 7)
+                        .frame(minHeight: 20)
+                        .background(colors.accent)
+                        .clipShape(Capsule())
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sessionRow(_ row: BridgeSession, colors: PiColorTokens) -> some View {
+        let active = row.current || row.id == store.roomId
+        let cwdName = row.cwd.split(separator: "/").last.map(String.init) ?? ""
+        let subtitle = [cwdName, row.deviceName].filter { !$0.isEmpty }.joined(separator: " · ")
+        return Button {
+            store.openSession(row)
+            onClose()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: row.online ? "bubble.left.fill" : "bubble.left")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(row.online ? colors.ink : colors.muted)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title.isEmpty ? "Untitled session" : row.title)
+                        .font(.system(size: PiTokens.fontSizeBase, weight: active ? .semibold : .regular))
+                        .foregroundColor(colors.ink)
+                        .lineLimit(1)
+                    if !subtitle.isEmpty || row.enc == false {
+                        Text([subtitle, row.enc == false ? "Unencrypted" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: PiTokens.fontSizeXs))
+                            .foregroundColor(colors.muted)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                if row.busy {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(colors.muted)
+                } else if row.online {
+                    Circle()
+                        .fill(colors.success)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(active ? colors.surfaceActive : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func sectionLabel(_ title: String, colors: PiColorTokens) -> some View {
         Text(title)
             .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
-            .foregroundStyle(colors.ink)
+            .foregroundColor(colors.ink)
             .padding(.horizontal, 18)
             .padding(.top, 18)
             .padding(.bottom, 8)

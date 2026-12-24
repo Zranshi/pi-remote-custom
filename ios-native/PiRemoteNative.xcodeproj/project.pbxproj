@@ -15,6 +15,7 @@
 		A10010062F00000100AA0001 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020062F00000100AA0001 /* SidebarView.swift */; };
 		A10010072F00000100AA0001 /* EmbeddedSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10020072F00000100AA0001 /* EmbeddedSettingsView.swift */; };
 		A10010092F00000100AA0001 /* RelayEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100200A2F00000100AA0001 /* RelayEngine.swift */; };
+		A100100A2F00000100AA0001 /* FeatureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100200B2F00000100AA0001 /* FeatureViews.swift */; };
 		A10010082F00000100AA0001 /* Web in Resources */ = {isa = PBXBuildFile; fileRef = A10020082F00000100AA0001 /* Web */; };
 /* End PBXBuildFile section */
 
@@ -27,6 +28,7 @@
 		A10020062F00000100AA0001 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		A10020072F00000100AA0001 /* EmbeddedSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedSettingsView.swift; sourceTree = "<group>"; };
 		A100200A2F00000100AA0001 /* RelayEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayEngine.swift; sourceTree = "<group>"; };
+		A100200B2F00000100AA0001 /* FeatureViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureViews.swift; sourceTree = "<group>"; };
 		A10020082F00000100AA0001 /* Web */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Web; sourceTree = "<group>"; };
 		A10020092F00000100AA0001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10020102F00000100AA0001 /* PiRemoteNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PiRemoteNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -88,6 +90,7 @@
 				A10020062F00000100AA0001 /* SidebarView.swift */,
 				A10020072F00000100AA0001 /* EmbeddedSettingsView.swift */,
 				A100200A2F00000100AA0001 /* RelayEngine.swift */,
+				A100200B2F00000100AA0001 /* FeatureViews.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -178,6 +181,7 @@
 				A10010062F00000100AA0001 /* SidebarView.swift in Sources */,
 				A10010072F00000100AA0001 /* EmbeddedSettingsView.swift in Sources */,
 				A10010092F00000100AA0001 /* RelayEngine.swift in Sources */,
+				A100100A2F00000100AA0001 /* FeatureViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

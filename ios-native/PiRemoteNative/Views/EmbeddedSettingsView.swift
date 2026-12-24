@@ -66,6 +66,7 @@ struct SettingsSheetView: View {
                         banner(text: store.settingsNotice, color: colors.success, colors: colors)
                     }
                     connectionCard(colors)
+                    appearanceCard(colors)
                     identityCard(colors)
                     if store.identityAdmin {
                         viewersCard(colors)
@@ -237,6 +238,26 @@ struct SettingsSheetView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Appearance
+
+    @ViewBuilder
+    private func appearanceCard(_ colors: PiColorTokens) -> some View {
+        SettingsCard(title: "Appearance", colors: colors) {
+            Text("Theme")
+                .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                .foregroundColor(colors.muted)
+            Picker("Theme", selection: Binding(
+                get: { store.theme },
+                set: { store.setTheme($0) }
+            )) {
+                ForEach(PiAppTheme.allCases) { theme in
+                    Text(theme.label).tag(theme)
+                }
+            }
+            .pickerStyle(.segmented)
         }
     }
 

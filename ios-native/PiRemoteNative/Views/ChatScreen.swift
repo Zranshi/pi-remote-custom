@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 import UIKit
+import PhotosUI
 
 struct RootView: View {
     @EnvironmentObject private var store: RelayChatStore
@@ -8,13 +9,22 @@ struct RootView: View {
     @State private var showSidebar = false
     @State private var showSettings = false
     @State private var showConnection = false
+    @State private var showSearch = false
+    @State private var showInbox = false
+    @State private var showScheduled = false
+    @State private var showDevices = false
+    @State private var showUsage = false
+    @State private var showNewChat = false
+    @State private var showSessionMenu = false
+    @State private var showSessionInfo = false
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
         ZStack(alignment: .leading) {
             ChatScreen(
                 onOpenSidebar: { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = true } },
-                onOpenSettings: { showSettings = true }
+                onOpenSessionMenu: { showSessionMenu = true },
+                onOpenSessionInfo: { showSessionInfo = true }
             )
 
             if showSidebar {
@@ -23,12 +33,31 @@ struct RootView: View {
                     .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } }
 
                 SidebarView(
-                    rooms: store.rooms,
-                    onSelect: { room in
-                        store.selectRoom(room.id)
+                    onClose: { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } },
+                    onOpenSearch: {
                         withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
+                        showSearch = true
                     },
-                    onNewChat: { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } },
+                    onOpenInbox: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
+                        showInbox = true
+                    },
+                    onOpenScheduled: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
+                        showScheduled = true
+                    },
+                    onOpenDevices: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
+                        showDevices = true
+                    },
+                    onOpenUsage: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
+                        showUsage = true
+                    },
+                    onOpenNewChat: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
+                        showNewChat = true
+                    },
                     onSettings: {
                         withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
                         showSettings = true
@@ -43,15 +72,54 @@ struct RootView: View {
                 .background(colors.canvas.ignoresSafeArea())
                 .transition(.move(edge: .leading))
             }
+
+            VStack {
+                if let toast = store.toastMessage {
+                    PiToastView(message: toast)
+                        .padding(.top, 6)
+                        .onTapGesture { store.clearToast() }
+                }
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .animation(.easeInOut(duration: 0.18), value: store.toastMessage)
+            .allowsHitTesting(store.toastMessage != nil)
         }
         .sheet(isPresented: $showSettings) {
             SettingsSheetView()
                 .environmentObject(store)
+                .preferredColorScheme(store.theme.colorScheme)
         }
         .sheet(isPresented: $showConnection) {
             ConnectionSheetView()
                 .environmentObject(store)
+                .preferredColorScheme(store.theme.colorScheme)
         }
+        .sheet(isPresented: $showSearch) {
+            PiSearchView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showInbox) {
+            PiInboxView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showScheduled) {
+            PiScheduledView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showDevices) {
+            PiDevicesView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showUsage) {
+            PiUsageView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showNewChat) {
+            PiNewChatView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showSessionMenu) {
+            PiSessionMenuView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showSessionInfo) {
+            PiSessionInfoView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .preferredColorScheme(store.theme.colorScheme)
         .background(
             RelayEngineView(store: store)
                 .frame(width: 2, height: 2)
@@ -70,7 +138,8 @@ struct ChatScreen: View {
     @EnvironmentObject private var store: RelayChatStore
     @Environment(\.colorScheme) private var colorScheme
     let onOpenSidebar: () -> Void
-    let onOpenSettings: () -> Void
+    var onOpenSessionMenu: () -> Void = {}
+    var onOpenSessionInfo: () -> Void = {}
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
@@ -97,29 +166,78 @@ struct ChatScreen: View {
         .background(colors.canvas.ignoresSafeArea())
     }
 
+    private var headerTitle: String {
+        if store.currentTitle.isEmpty {
+            return store.roomId.isEmpty ? "Pi-Remote" : "Session"
+        }
+        return store.currentTitle
+    }
+
+    private var headerSubtitle: String {
+        guard !store.roomId.isEmpty else { return "" }
+        var parts: [String] = []
+        if !store.currentDeviceName.isEmpty { parts.append(store.currentDeviceName) }
+        if store.isStreaming { parts.append("working") }
+        else if store.online { parts.append("online") }
+        else { parts.append("not connected") }
+        if store.currentEnc == false { parts.append("Unencrypted") }
+        return parts.joined(separator: " · ")
+    }
+
     private func header(colors: PiColorTokens) -> some View {
-        HStack {
+        HStack(spacing: 8) {
             Button(action: onOpenSidebar) {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(colors.ink)
+                    .foregroundColor(colors.ink)
                     .frame(width: 40, height: 40)
                     .piGlassSurface(AnyShape(Circle()), fallbackFill: colors.surface, fallbackStroke: colors.stroke, interactive: true)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open sidebar")
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            Button(action: onOpenSettings) {
+            Button(action: onOpenSessionInfo) {
+                VStack(spacing: 1) {
+                    Text(headerTitle)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .lineLimit(1)
+                    if !headerSubtitle.isEmpty {
+                        Text(headerSubtitle)
+                            .font(.system(size: PiTokens.fontSizeXs))
+                            .foregroundColor(colors.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .frame(maxWidth: 236)
+                .piGlassSurface(
+                    AnyShape(Capsule()),
+                    fallbackFill: colors.canvas.opacity(0.9),
+                    fallbackStroke: colors.strokeSoft,
+                    interactive: false
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.roomId.isEmpty)
+            .accessibilityLabel("Session info")
+
+            Spacer(minLength: 4)
+
+            Button(action: onOpenSessionMenu) {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(colors.ink)
+                    .foregroundColor(store.roomId.isEmpty ? colors.muted : colors.ink)
                     .frame(width: 40, height: 40)
                     .piGlassSurface(AnyShape(Circle()), fallbackFill: colors.surface, fallbackStroke: colors.stroke, interactive: true)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("More")
+            .disabled(store.roomId.isEmpty)
+            .accessibilityLabel("Session menu")
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -181,6 +299,21 @@ struct ChatScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else if store.roomId.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Choose a chat")
+                    .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                    .foregroundColor(colors.ink)
+                Text("Open a session from the sidebar, or start a new chat.")
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(colors.muted)
+                if !store.notice.isEmpty {
+                    Text(store.notice)
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else if !store.roomId.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text(store.isStreaming ? "Working…" : "No messages in this session yet.")
@@ -200,7 +333,56 @@ struct ChatScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    if store.messages.isEmpty {
+                    if store.roomId.isEmpty {
+                        emptyState(colors: colors)
+                    } else if store.history.status == "more" {
+                        Button {
+                            store.loadEarlier()
+                        } label: {
+                            Text("Load earlier messages")
+                                .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                                .foregroundColor(colors.ink)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 38)
+                                .background(colors.surfaceMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    } else if store.history.status == "loading" {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading earlier messages…")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else if store.history.status == "error" {
+                        VStack(spacing: 6) {
+                            Text(store.history.error.isEmpty ? "Could not load earlier messages" : store.history.error)
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.danger)
+                                .multilineTextAlignment(.center)
+                            Button("Retry") { store.loadEarlier() }
+                                .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                                .foregroundColor(colors.ink)
+                                .buttonStyle(.plain)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    if !store.roomId.isEmpty && (store.history.truncated || store.history.historyIncomplete) {
+                        Text("This long session's earlier history may be incomplete.")
+                            .font(.system(size: PiTokens.fontSizeXs))
+                            .foregroundColor(colors.muted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    if !store.notice.isEmpty && !store.messages.isEmpty {
+                        Text(store.notice)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 2)
+                    }
+                    if store.messages.isEmpty && !store.roomId.isEmpty {
                         emptyState(colors: colors)
                     }
                     ForEach(store.messages) { message in
@@ -226,7 +408,7 @@ struct ChatScreen: View {
                         .id("transcript-bottom")
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 62)
+                .padding(.top, 70)
                 .padding(.bottom, 8)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -255,6 +437,7 @@ struct ChatScreen: View {
 }
 
 struct MessageRow: View {
+    @EnvironmentObject private var store: RelayChatStore
     @Environment(\.colorScheme) private var colorScheme
     let message: ChatMessage
     var showsActions: Bool = false
@@ -263,16 +446,34 @@ struct MessageRow: View {
         let colors = PiTokens.colors(for: colorScheme)
         switch message.role {
         case .user:
-            HStack {
-                Spacer(minLength: 42)
-                Text(message.text)
-                    .font(.system(size: PiTokens.fontSizeBase))
-                    .foregroundStyle(colors.ink)
-                    .lineSpacing(4)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(colors.userBubble)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusBubble, style: .continuous))
+            VStack(alignment: .trailing, spacing: 5) {
+                HStack {
+                    Spacer(minLength: 42)
+                    Text(message.text)
+                        .font(.system(size: PiTokens.fontSizeBase))
+                        .foregroundColor(colors.ink)
+                        .lineSpacing(4)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(colors.userBubble)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusBubble, style: .continuous))
+                }
+                if let failed = message.failed, !failed.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(failed)
+                            .font(.system(size: PiTokens.fontSizeXs))
+                            .foregroundColor(colors.danger)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.trailing)
+                        Button("Retry") {
+                            store.retryUser(key: message.bridgeKey, text: message.text)
+                        }
+                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                        .foregroundColor(colors.danger)
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.trailing, 4)
+                }
             }
         case .assistant:
             VStack(alignment: .leading, spacing: 12) {
@@ -283,7 +484,7 @@ struct MessageRow: View {
                     MarkdownText(text: message.text, color: colors.ink)
                 }
                 if showsActions {
-                    MessageActionsRow(text: message.text)
+                    MessageActionsRow(message: message)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -292,33 +493,87 @@ struct MessageRow: View {
 }
 
 struct MessageActionsRow: View {
+    @EnvironmentObject private var store: RelayChatStore
     @Environment(\.colorScheme) private var colorScheme
-    let text: String
+    let message: ChatMessage
+    @State private var showRegenerateConfirm = false
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
-        HStack(spacing: 20) {
+        HStack(spacing: 18) {
             Button {
-                UIPasteboard.general.string = text
+                UIPasteboard.general.string = message.text
+                store.flash("Copied")
             } label: {
                 Image(systemName: "doc.on.doc")
             }
             .accessibilityLabel("Copy")
-            Image(systemName: "hand.thumbsup")
-                .accessibilityLabel("Good response")
-            Image(systemName: "hand.thumbsdown")
-                .accessibilityLabel("Bad response")
-            Image(systemName: "speaker.wave.2")
-                .accessibilityLabel("Read aloud")
-            Image(systemName: "square.and.arrow.up")
-                .accessibilityLabel("Share")
-            Image(systemName: "ellipsis")
-                .accessibilityLabel("More")
+
+            Button {
+                store.forkReply(key: message.bridgeKey) { ok, error in
+                    if !ok { store.flash(error ?? "Branching failed") }
+                }
+            } label: {
+                Image(systemName: "arrow.triangle.branch")
+            }
+            .accessibilityLabel("Fork from here")
+
+            if message.isLastAssistant && !message.text.isEmpty {
+                Button {
+                    showRegenerateConfirm = true
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("Regenerate")
+            }
+
+            Menu {
+                Button {
+                    UIPasteboard.general.string = message.text
+                    store.flash("Copied")
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+                Button {
+                    store.forkReply(key: message.bridgeKey) { ok, error in
+                        if !ok { store.flash(error ?? "Branching failed") }
+                    }
+                } label: {
+                    Label("Fork from here", systemImage: "arrow.triangle.branch")
+                }
+                Button {
+                    store.appendToDraft(message.text)
+                    store.flash("Quoted in composer")
+                } label: {
+                    Label("Quote in reply", systemImage: "quote.opening")
+                }
+                if message.isLastAssistant && !message.text.isEmpty {
+                    Divider()
+                    Button {
+                        showRegenerateConfirm = true
+                    } label: {
+                        Label("Regenerate answer", systemImage: "arrow.clockwise")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .accessibilityLabel("More")
         }
         .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(colors.muted)
+        .foregroundColor(colors.muted)
         .buttonStyle(.plain)
         .padding(.top, 2)
+        .alert("Regenerate answer?", isPresented: $showRegenerateConfirm) {
+            Button("Regenerate") {
+                store.regenerate { ok, error in
+                    if !ok { store.flash(error ?? "Regenerate answer failed") }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Pi will answer the last message again. This replaces the current reply.")
+        }
     }
 }
 
@@ -1397,63 +1652,180 @@ struct ApprovalCardView: View {
 struct ComposerView: View {
     @EnvironmentObject private var store: RelayChatStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var showModelPicker = false
+    @State private var attaching = false
 
     private var hasText: Bool {
         !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var hasContent: Bool {
+        hasText || store.pendingImageCount > 0
+    }
+
+    private var modelLabel: String {
+        let name = store.modelMeta?.displayName ?? store.model
+        if name.isEmpty { return "" }
+        let short = name.split(separator: "/").last.map(String.init) ?? name
+        return short.count > 20 ? String(short.prefix(19)) + "…" : short
+    }
+
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
-        HStack(alignment: .bottom, spacing: 8) {
-            Button {} label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(colors.ink)
-                    .frame(width: 32, height: 36)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Attach")
-
-            TextField(
-                "",
-                text: $store.draft,
-                prompt: Text("Ask Pi-Remote…").foregroundColor(colors.muted),
-                axis: .vertical
-            )
-            .font(.system(size: PiTokens.fontSizeBase))
-            .foregroundStyle(colors.ink)
-            .tint(colors.accent)
-            .lineLimit(1...5)
-            .padding(.vertical, 8)
-
-            Button {
-                if store.isStreaming {
-                    store.stop()
-                } else if hasText {
-                    store.send()
+        VStack(spacing: 6) {
+            if !store.pendingImagePreviews.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(store.pendingImagePreviews.enumerated()), id: \.element.id) { index, preview in
+                            ZStack(alignment: .topTrailing) {
+                                Group {
+                                    if let image = preview.image {
+                                        Image(uiImage: image)
+                                            .resizable()
+                                            .scaledToFill()
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(colors.surface)
+                                            .overlay(
+                                                Image(systemName: "photo")
+                                                    .foregroundColor(colors.muted)
+                                            )
+                                    }
+                                }
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Button {
+                                    store.removeImage(at: index)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundColor(colors.ink)
+                                        .background(Circle().fill(colors.canvas))
+                                }
+                                .buttonStyle(.plain)
+                                .offset(x: 6, y: -6)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                    .padding(.horizontal, 18)
                 }
-            } label: {
-                Image(systemName: store.isStreaming ? "stop.fill" : (hasText ? "arrow.up" : "mic"))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(colors.canvas)
-                    .frame(width: 34, height: 34)
-                    .background(colors.ink)
-                    .clipShape(Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(!hasText && !store.isStreaming)
-            .accessibilityLabel(store.isStreaming ? "Stop" : (hasText ? "Send" : "Voice"))
+
+            HStack(alignment: .bottom, spacing: 8) {
+                PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
+                    Group {
+                        if attaching {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "plus")
+                                .font(.system(size: 20, weight: .regular))
+                                .foregroundColor(colors.ink)
+                        }
+                    }
+                    .frame(width: 32, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Attach photo")
+
+                TextField(
+                    "",
+                    text: $store.draft,
+                    prompt: Text("Message Pi…").foregroundColor(colors.muted),
+                    axis: .vertical
+                )
+                .font(.system(size: PiTokens.fontSizeBase))
+                .foregroundColor(colors.ink)
+                .tint(colors.accent)
+                .lineLimit(1...5)
+                .padding(.vertical, 8)
+
+                if !modelLabel.isEmpty {
+                    Button {
+                        showModelPicker = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "cpu")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(modelLabel)
+                                .font(.system(size: PiTokens.fontSizeXs, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(colors.muted)
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(colors.surface)
+                        .clipShape(Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .buttonStyle(.plain)
+                    .layoutPriority(1)
+                    .padding(.bottom, 2)
+                    .accessibilityLabel("Switch model")
+                }
+
+                Button {
+                    if store.isStreaming {
+                        store.stop()
+                    } else if hasContent {
+                        store.send()
+                    }
+                } label: {
+                    Image(systemName: store.isStreaming ? "stop.fill" : (hasContent ? "arrow.up" : "mic"))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(colors.canvas)
+                        .frame(width: 34, height: 34)
+                        .background(hasContent || store.isStreaming ? colors.ink : colors.muted)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasContent && !store.isStreaming)
+                .accessibilityLabel(store.isStreaming ? "Stop" : (hasContent ? "Send" : "Voice"))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .piGlassSurface(
+                AnyShape(RoundedRectangle(cornerRadius: PiTokens.radiusComposer, style: .continuous)),
+                fallbackFill: colors.composerBg,
+                fallbackStroke: colors.strokeSoft,
+                interactive: true
+            )
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .piGlassSurface(
-            AnyShape(RoundedRectangle(cornerRadius: PiTokens.radiusComposer, style: .continuous)),
-            fallbackFill: colors.composerBg,
-            fallbackStroke: colors.strokeSoft,
-            interactive: true
-        )
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
+        .onChange(of: selectedPhoto) { item in
+            guard let item else { return }
+            attaching = true
+            Task { @MainActor in
+                let loaded = try? await item.loadTransferable(type: Data.self)
+                attaching = false
+                selectedPhoto = nil
+                guard let loaded, let prepared = ComposerView.preparedJPEG(loaded) else {
+                    store.flash("Could not read the selected photo")
+                    return
+                }
+                store.addImageData(prepared, mimeType: "image/jpeg") { ok, message in
+                    if !ok { store.flash(message ?? "Could not attach image") }
+                }
+            }
+        }
+        .sheet(isPresented: $showModelPicker) {
+            PiModelPickerView().environmentObject(store)
+        }
+    }
+
+    private static func preparedJPEG(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let maxDimension: CGFloat = 1600
+        let largest = max(image.size.width, image.size.height)
+        let scale = largest > maxDimension ? maxDimension / largest : 1
+        let target = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
+        let renderer = UIGraphicsImageRenderer(size: target)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return resized.jpegData(compressionQuality: 0.72)
     }
 }

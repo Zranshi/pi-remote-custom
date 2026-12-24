@@ -1,5 +1,7 @@
 import Foundation
 import Security
+import SwiftUI
+import UIKit
 
 enum ToolStatus: Equatable {
     case running
@@ -169,6 +171,9 @@ struct ChatMessage: Identifiable, Equatable {
     var process: [ProcessSegment]
     var durationText: String?
     var isRunning: Bool
+    var bridgeKey: String
+    var failed: String?
+    var isLastAssistant: Bool
 
     init(
         id: String = UUID().uuidString,
@@ -176,7 +181,10 @@ struct ChatMessage: Identifiable, Equatable {
         text: String,
         process: [ProcessSegment] = [],
         durationText: String? = nil,
-        isRunning: Bool = false
+        isRunning: Bool = false,
+        bridgeKey: String = "",
+        failed: String? = nil,
+        isLastAssistant: Bool = false
     ) {
         self.id = id
         self.role = role
@@ -184,6 +192,9 @@ struct ChatMessage: Identifiable, Equatable {
         self.process = process
         self.durationText = durationText
         self.isRunning = isRunning
+        self.bridgeKey = bridgeKey
+        self.failed = failed
+        self.isLastAssistant = isLastAssistant
     }
 }
 
@@ -203,6 +214,25 @@ struct BridgePayload: Codable {
     let model: String
     let thinkingLevel: String
     let rooms: [BridgeRoom]
+    let sessions: [BridgeSession]
+    let devices: [BridgeDevice]
+    let selectedDeviceId: String
+    let currentTitle: String
+    let currentCwd: String
+    let currentDeviceId: String
+    let currentDeviceName: String
+    let currentDevicePlatform: String
+    let currentEnc: Bool?
+    let currentEncReason: String?
+    let inbox: [BridgeInboxSection]
+    let schedules: [BridgeSchedule]
+    let usage: BridgeUsage
+    let modelMeta: BridgeModelMeta?
+    let history: BridgeHistory
+    let canManageDevices: Bool
+    let pendingImageCount: Int
+    let sendMode: String
+    let serverCaps: [String]
     let turns: [BridgeTurn]
     let dialogs: [BridgeDialog]
     let activeDialogId: String
@@ -248,12 +278,137 @@ struct BridgeDialog: Codable {
     let approvalCommand: String
 }
 
-struct BridgeRoom: Codable {
+struct BridgeRoom: Codable, Identifiable {
     let id: String
     let title: String
     let subtitle: String
     let online: Bool
     let busy: Bool
+    let deviceId: String
+    let enc: Bool?
+    let encReason: String?
+}
+
+struct BridgeDevice: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let platform: String
+    let online: Bool
+    let paired: Bool
+    let bridgeOnline: Bool
+    let latencyMs: Double?
+    let projects: [String]
+    let roomOnly: Bool
+}
+
+struct BridgeSession: Codable, Identifiable, Equatable {
+    let id: String
+    let deviceId: String
+    let deviceName: String
+    let devicePlatform: String
+    let title: String
+    let cwd: String
+    let firstMessage: String
+    let online: Bool
+    let busy: Bool
+    let openable: Bool
+    let messageCount: Int
+    let updatedAt: Double
+    let enc: Bool?
+    let encReason: String?
+    let current: Bool
+}
+
+struct BridgeInboxRow: Codable, Identifiable, Equatable {
+    let key: String
+    let kind: String
+    let subkind: String
+    let title: String
+    let detail: String
+    let timeLabel: String
+    let roomId: String
+    let deviceId: String
+    let at: Double
+    let dismissible: Bool
+    let confirmDialogId: String
+
+    var id: String { key }
+}
+
+struct BridgeInboxSection: Codable, Identifiable, Equatable {
+    let kind: String
+    let label: String
+    let rows: [BridgeInboxRow]
+
+    var id: String { kind }
+}
+
+struct BridgeSchedule: Codable, Identifiable, Equatable {
+    let id: String
+    let roomId: String
+    let roomTitle: String
+    let displayText: String
+    let hasText: Bool
+    let status: String
+    let state: String
+    let segment: String
+    let kind: String
+    let nextAt: Double
+    let expireAt: Double
+    let at: Double?
+    let intervalMs: Double?
+    let maxFires: Int?
+    let firedCount: Int
+    let lastError: String
+    let deliveryUnknown: Bool
+    let dispatching: Bool
+    let cancelLabel: String
+    let cancelable: Bool
+}
+
+struct BridgeUsage: Codable, Equatable {
+    let tokensTotal: Double?
+    let tokensInput: Double?
+    let tokensOutput: Double?
+    let cacheRead: Double?
+    let cacheWrite: Double?
+    let contextTokens: Double?
+    let contextWindow: Double?
+    let contextPercent: Double?
+    let cacheHitPercent: Int?
+
+    static let empty = BridgeUsage(
+        tokensTotal: nil,
+        tokensInput: nil,
+        tokensOutput: nil,
+        cacheRead: nil,
+        cacheWrite: nil,
+        contextTokens: nil,
+        contextWindow: nil,
+        contextPercent: nil,
+        cacheHitPercent: nil
+    )
+}
+
+struct BridgeModelMeta: Codable, Equatable {
+    let provider: String
+    let modelId: String
+    let name: String
+
+    var displayName: String {
+        if !name.isEmpty { return name }
+        if !modelId.isEmpty { return modelId }
+        return provider
+    }
+}
+
+struct BridgeHistory: Codable, Equatable {
+    let status: String
+    let error: String
+    let truncated: Bool
+    let historyIncomplete: Bool
+
+    static let done = BridgeHistory(status: "done", error: "", truncated: false, historyIncomplete: false)
 }
 
 struct BridgeTurn: Codable {
@@ -263,12 +418,14 @@ struct BridgeTurn: Codable {
 }
 
 struct BridgeUser: Codable {
+    let key: String?
     let text: String
     let failed: String?
     let status: String?
 }
 
 struct BridgeAssistant: Codable {
+    let key: String?
     let text: String
     let isRunning: Bool
     let durationMs: Int?
@@ -289,6 +446,99 @@ struct BridgeTool: Codable {
     let output: String
     let status: String
     let errorText: String?
+}
+
+enum PiAppTheme: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+struct PendingImagePreview: Identifiable, Equatable {
+    let id = UUID()
+    var image: UIImage?
+    let mimeType: String
+}
+
+struct ForkMessageOption: Identifiable, Equatable {
+    let id: String
+    let text: String
+}
+
+struct BodySearchHitRow: Identifiable, Equatable {
+    let session: String
+    let sessionId: String
+    let title: String
+    let cwd: String
+    let matchCount: Int
+    let snippets: [String]
+    let deviceId: String
+
+    var id: String { session + "|" + sessionId }
+}
+
+struct BridgeSearchResult: Equatable {
+    let query: String
+    let titles: [BridgeSession]
+    let body: [BodySearchHitRow]
+    let bodyError: String
+    let truncatedText: String
+    let partialText: String
+}
+
+struct UsageTotalsModel: Equatable {
+    let tokens: Double
+    let messagesUser: Double
+    let messagesAssistant: Double
+    let sessions: Double
+    let activeDays: Double
+}
+
+struct UsageModelRow: Identifiable, Equatable {
+    let provider: String
+    let model: String
+    let tokens: Double
+    var id: String { provider + "/" + model }
+    var displayName: String { model.isEmpty ? provider : (provider.isEmpty ? model : "\(provider) · \(model)") }
+}
+
+struct UsageDayRow: Identifiable, Equatable {
+    let date: String
+    let tokens: Double
+    let messages: Double
+    let sessions: Double
+    var id: String { date }
+}
+
+struct UsageSnapshotSummary: Equatable {
+    let totals: UsageTotalsModel?
+    let streakCurrent: Int
+    let streakLongest: Int
+    let peakDate: String
+    let peakTokens: Double
+    let models: [UsageModelRow]
+    let days: [UsageDayRow]
+    let generatedAt: Double?
+    let stale: Bool
+    let truncated: Bool
+    let scannedFiles: Int
+    let totalFiles: Int
 }
 
 struct ChatDialog: Identifiable, Equatable {
@@ -408,6 +658,7 @@ final class RelayChatStore: ObservableObject {
     private static let urlKey = "pi.native.relayURL"
     private static let tokenKey = "pi.native.viewerToken"
     private static let adminTokenKey = "pi.native.adminToken"
+    private static let themeKey = "pi.native.theme"
     static let defaultRelayURL = "wss://62.234.157.52:8443/"
 
     @Published var messages: [ChatMessage] = []
@@ -462,6 +713,31 @@ final class RelayChatStore: ObservableObject {
     @Published var viewersError: String = ""
     @Published var identityBusy: Bool = false
 
+    // Live Pi-Remote feature state (sidebar sessions, devices, inbox, schedules, usage, history)
+    @Published var devices: [BridgeDevice] = []
+    @Published var sessions: [BridgeSession] = []
+    @Published var selectedDeviceId: String = ""
+    @Published var currentTitle: String = ""
+    @Published var currentCwd: String = ""
+    @Published var currentDeviceId: String = ""
+    @Published var currentDeviceName: String = ""
+    @Published var currentDevicePlatform: String = ""
+    @Published var currentEnc: Bool?
+    @Published var currentEncReason: String?
+    @Published var inboxSections: [BridgeInboxSection] = []
+    @Published var schedules: [BridgeSchedule] = []
+    @Published var usage: BridgeUsage = .empty
+    @Published var modelMeta: BridgeModelMeta?
+    @Published var history: BridgeHistory = .done
+    @Published var canManageDevices: Bool = false
+    @Published var pendingImageCount: Int = 0
+    @Published var pendingImagePreviews: [PendingImagePreview] = []
+    @Published var sendMode: String = "steer"
+    @Published var serverCaps: [String] = []
+    @Published var toastMessage: String?
+    @Published var theme: PiAppTheme = .system
+
+    private var toastToken: Int = 0
     private var savedToken: String = ""
     private var savedAdminToken: String = ""
     private var identitySetupAttempted: Bool = false
@@ -473,6 +749,31 @@ final class RelayChatStore: ObservableObject {
         savedAdminToken = PiKeychain.get(Self.adminTokenKey) ?? ""
         hasSavedAdminToken = !savedAdminToken.isEmpty
         hasSavedConnection = !savedRelayURL.isEmpty && !savedToken.isEmpty
+        if let raw = UserDefaults.standard.string(forKey: Self.themeKey), let saved = PiAppTheme(rawValue: raw) {
+            theme = saved
+        }
+    }
+
+    func setTheme(_ next: PiAppTheme) {
+        theme = next
+        UserDefaults.standard.set(next.rawValue, forKey: Self.themeKey)
+    }
+
+    func flash(_ message: String) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        toastToken += 1
+        let token = toastToken
+        toastMessage = trimmed
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
+            guard let self, self.toastToken == token else { return }
+            self.toastMessage = nil
+        }
+    }
+
+    func clearToast() {
+        toastToken += 1
+        toastMessage = nil
     }
 
     func clearSavedAdminToken() {
@@ -532,9 +833,26 @@ final class RelayChatStore: ObservableObject {
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isStreaming else { return }
+        guard !text.isEmpty || pendingImageCount > 0, !isStreaming else { return }
         draft = ""
         engine?.send(text)
+    }
+
+    func sendQuick(_ text: String) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !isStreaming else { return }
+        engine?.send(value)
+    }
+
+    func appendToDraft(_ text: String) {
+        let quoted = text
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .prefix(12)
+            .map { "> \($0)" }
+            .joined(separator: "\n")
+        guard !quoted.isEmpty else { return }
+        let existing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = existing.isEmpty ? "\(quoted)\n\n" : "\(existing)\n\n\(quoted)\n\n"
     }
 
     func stop() {
@@ -834,6 +1152,412 @@ final class RelayChatStore: ObservableObject {
         }
     }
 
+    // MARK: - Live feature actions
+
+    private func runRPC(
+        _ method: String,
+        args: [String: Any] = [:],
+        successToast: String? = nil,
+        completion: ((Result<Any?, Error>) -> Void)? = nil
+    ) {
+        engine?.rpc(method: method, args: args) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if case .success = result, let toast = successToast { self.flash(toast) }
+                completion?(result)
+            }
+        }
+    }
+
+    func openSession(_ row: BridgeSession) {
+        runRPC("openSession", args: ["roomId": row.id, "deviceId": row.deviceId]) { [weak self] result in
+            if case .failure(let error) = result { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    func openRoom(_ roomId: String, deviceId: String = "") {
+        guard !roomId.isEmpty else { return }
+        var args: [String: Any] = ["roomId": roomId]
+        if !deviceId.isEmpty { args["deviceId"] = deviceId }
+        runRPC("openSession", args: args) { [weak self] result in
+            if case .failure(let error) = result { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    func selectDevice(_ id: String) {
+        guard !id.isEmpty else { return }
+        runRPC("selectDevice", args: ["deviceId": id]) { [weak self] result in
+            if case .failure(let error) = result { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    func refreshSessions() {
+        engine?.refreshSessions()
+    }
+
+    func openInboxRow(_ row: BridgeInboxRow) {
+        runRPC("openInboxRow", args: ["key": row.key]) { [weak self] result in
+            if case .failure(let error) = result { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    func dismissInboxRow(_ row: BridgeInboxRow) {
+        engine?.rpc(method: "dismissInbox", args: ["key": row.key, "at": row.at]) { _ in }
+    }
+
+    func answerDialogInRoom(roomId: String, dialogId: String, action: String, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("answerDialogTo", args: ["roomId": roomId, "dialogId": dialogId, "action": action]) { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func renameSession(_ name: String, completion: @escaping (Bool, String?) -> Void) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            completion(false, "Enter a session name")
+            return
+        }
+        runRPC("renameSession", args: ["name": trimmed], successToast: "Session name changed") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func cloneSession(completion: @escaping (Bool, String?) -> Void) {
+        runRPC("cloneSession", successToast: "Current branch copied. A new session will appear in the list") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, "Clone failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func compactSession(instructions: String, completion: @escaping (String?, String?) -> Void) {
+        let custom = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        runRPC("compactSession", args: custom.isEmpty ? [:] : ["customInstructions": custom]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let text = data["text"] as? String ?? ""
+                completion(text.isEmpty ? "Context compacted" : text, nil)
+            case .failure(let error):
+                completion(nil, "Compaction failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func regenerate(completion: @escaping (Bool, String?) -> Void) {
+        runRPC("regenerate", successToast: "Answering again") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, "Regenerate answer failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func forkReply(key: String, completion: @escaping (Bool, String?) -> Void) {
+        guard !key.isEmpty else {
+            completion(false, "Could not locate this turn in the session tree")
+            return
+        }
+        runRPC("forkReply", args: ["key": key], successToast: "Branched from this message") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, "Branching failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func loadForkMessages(completion: @escaping ([ForkMessageOption], String?) -> Void) {
+        runRPC("getForkMessages") { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let messages = (data["messages"] as? [[String: Any]] ?? []).compactMap { item -> ForkMessageOption? in
+                    guard let id = item["id"] as? String, !id.isEmpty else { return nil }
+                    return ForkMessageOption(id: id, text: item["text"] as? String ?? "User message")
+                }
+                completion(messages, nil)
+            case .failure(let error):
+                completion([], error.localizedDescription)
+            }
+        }
+    }
+
+    func forkMessage(_ entryId: String, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("forkMessage", args: ["entryId": entryId], successToast: "Branched from this message. A new session will appear in the list") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, "Branching failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func retryUser(key: String, text: String) {
+        runRPC("retryUser", args: ["key": key, "text": text]) { [weak self] result in
+            if case .failure(let error) = result { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    func cancelSchedule(_ id: String, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("cancelSchedule", args: ["scheduleId": id], successToast: "Scheduled message canceled") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func fetchScheduleText(_ id: String, completion: @escaping (String?, String?) -> Void) {
+        runRPC("fetchScheduleText", args: ["id": id]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                completion(data["text"] as? String, nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    func createSchedule(
+        text: String,
+        kind: String,
+        at: Double?,
+        minutes: String,
+        maxFires: String,
+        expireHours: String,
+        completion: @escaping (Bool, String?) -> Void
+    ) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            completion(false, "Enter the content to schedule first")
+            return
+        }
+        if kind == "once" {
+            guard let at, at > Date().timeIntervalSince1970 * 1000 else {
+                completion(false, "Select a time in the future")
+                return
+            }
+        } else {
+            let m = Double(minutes.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            guard m >= 1 else {
+                completion(false, "Interval must be at least 1 minute")
+                return
+            }
+        }
+        var args: [String: Any] = ["text": trimmed, "kind": kind, "segment": sendMode == "follow_up" ? "follow_up" : "steer"]
+        if kind == "once", let at { args["at"] = at } else if let m = Double(minutes.trimmingCharacters(in: .whitespacesAndNewlines)) { args["minutes"] = m }
+        if let count = Int(maxFires.trimmingCharacters(in: .whitespacesAndNewlines)), count > 0 { args["maxFires"] = count }
+        if let hours = Double(expireHours.trimmingCharacters(in: .whitespacesAndNewlines)), hours > 0 { args["expireHours"] = hours }
+        runRPC("createSchedule", args: args, successToast: "Scheduled message created") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func search(_ query: String, completion: @escaping (BridgeSearchResult?, String?) -> Void) {
+        runRPC("search", args: ["query": query]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let titles = (data["titles"] as? [[String: Any]] ?? []).compactMap { item -> BridgeSession? in
+                    guard let id = item["id"] as? String, !id.isEmpty else { return nil }
+                    return BridgeSession(
+                        id: id,
+                        deviceId: item["deviceId"] as? String ?? "",
+                        deviceName: item["deviceName"] as? String ?? "",
+                        devicePlatform: item["devicePlatform"] as? String ?? "",
+                        title: item["title"] as? String ?? id,
+                        cwd: item["cwd"] as? String ?? "",
+                        firstMessage: item["firstMessage"] as? String ?? "",
+                        online: item["online"] as? Bool ?? false,
+                        busy: item["busy"] as? Bool ?? false,
+                        openable: item["openable"] as? Bool ?? false,
+                        messageCount: item["messageCount"] as? Int ?? 0,
+                        updatedAt: Self.double(item["updatedAt"]) ?? 0,
+                        enc: item["enc"] as? Bool,
+                        encReason: item["encReason"] as? String,
+                        current: item["current"] as? Bool ?? false
+                    )
+                }
+                let bodyDict = data["body"] as? [String: Any] ?? [:]
+                let body = (bodyDict["results"] as? [[String: Any]] ?? []).compactMap { item -> BodySearchHitRow? in
+                    let session = item["session"] as? String ?? ""
+                    let sessionId = item["id"] as? String ?? ""
+                    guard !session.isEmpty || !sessionId.isEmpty else { return nil }
+                    return BodySearchHitRow(
+                        session: session,
+                        sessionId: sessionId,
+                        title: item["title"] as? String ?? session,
+                        cwd: item["cwd"] as? String ?? "",
+                        matchCount: item["matchCount"] as? Int ?? 0,
+                        snippets: (item["snippets"] as? [String]) ?? [],
+                        deviceId: self.selectedDeviceId
+                    )
+                }
+                completion(BridgeSearchResult(
+                    query: data["query"] as? String ?? query,
+                    titles: titles,
+                    body: body,
+                    bodyError: bodyDict["error"] as? String ?? "",
+                    truncatedText: bodyDict["truncatedText"] as? String ?? "",
+                    partialText: bodyDict["partialText"] as? String ?? ""
+                ), nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    func openSearchHit(_ hit: BodySearchHitRow) {
+        runRPC("openSearchHit", args: [
+            "id": hit.sessionId,
+            "session": hit.session,
+            "title": hit.title,
+            "cwd": hit.cwd,
+            "deviceId": hit.deviceId
+        ]) { [weak self] result in
+            if case .failure(let error) = result { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    func createSession(deviceId: String, cwd: String, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("newSession", args: ["deviceId": deviceId, "cwd": cwd]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                if data["ok"] as? Bool == true {
+                    if data["alreadyRunning"] as? Bool == true {
+                        completion(true, "A session was already running in this folder; opened it instead")
+                    } else {
+                        completion(true, nil)
+                    }
+                } else {
+                    completion(false, data["error"] as? String ?? "Failed to start")
+                }
+            case .failure(let error):
+                completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func loadUsage(force: Bool = false, completion: @escaping (UsageSnapshotSummary?, String?) -> Void) {
+        runRPC("loadUsage", args: ["force": force]) { result in
+            switch result {
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                guard data["available"] as? Bool == true, let snapshot = data["snapshot"] as? [String: Any] else {
+                    let reason = data["reason"] as? String ?? "no_data"
+                    completion(nil, Self.usageReasonText(reason))
+                    return
+                }
+                let summary = snapshot["summary"] as? [String: Any] ?? [:]
+                let totalsDict = summary["totals"] as? [String: Any] ?? [:]
+                let totals = UsageTotalsModel(
+                    tokens: Self.double(totalsDict["tokens"]) ?? 0,
+                    messagesUser: Self.double(totalsDict["messagesUser"]) ?? 0,
+                    messagesAssistant: Self.double(totalsDict["messagesAssistant"]) ?? 0,
+                    sessions: Self.double(totalsDict["sessions"]) ?? 0,
+                    activeDays: Self.double(totalsDict["activeDays"]) ?? 0
+                )
+                let streaks = summary["streaks"] as? [String: Any] ?? [:]
+                let peaks = summary["peaks"] as? [String: Any] ?? [:]
+                let peakTokens = peaks["tokens"] as? [String: Any] ?? [:]
+                let models = (summary["models"] as? [[String: Any]] ?? []).map { row in
+                    UsageModelRow(
+                        provider: row["provider"] as? String ?? "",
+                        model: row["model"] as? String ?? "",
+                        tokens: Self.double(row["tokens"]) ?? 0
+                    )
+                }
+                let days = (snapshot["days"] as? [[String: Any]] ?? []).map { row -> UsageDayRow in
+                    let tokens = row["tokens"] as? [String: Any] ?? [:]
+                    let messages = row["messages"] as? [String: Any] ?? [:]
+                    return UsageDayRow(
+                        date: row["date"] as? String ?? "",
+                        tokens: Self.double(tokens["total"]) ?? 0,
+                        messages: Self.double(messages["user"]) ?? 0,
+                        sessions: Self.double(row["sessions"]) ?? 0
+                    )
+                }
+                let coverage = snapshot["coverage"] as? [String: Any] ?? [:]
+                completion(UsageSnapshotSummary(
+                    totals: totalsDict.isEmpty ? nil : totals,
+                    streakCurrent: streaks["current"] as? Int ?? 0,
+                    streakLongest: streaks["longest"] as? Int ?? 0,
+                    peakDate: peakTokens["date"] as? String ?? "",
+                    peakTokens: Self.double(peakTokens["value"]) ?? 0,
+                    models: models,
+                    days: days,
+                    generatedAt: Self.double(snapshot["generatedAt"]),
+                    stale: data["stale"] as? Bool ?? false,
+                    truncated: coverage["truncated"] as? Bool ?? false,
+                    scannedFiles: coverage["parsedFiles"] as? Int ?? 0,
+                    totalFiles: coverage["files"] as? Int ?? 0
+                ), nil)
+            }
+        }
+    }
+
+    private static func usageReasonText(_ reason: String) -> String {
+        switch reason {
+        case "unsupported": return "Usage activity data unavailable: the current extension / relay does not support usage.activity.v1."
+        case "device_offline": return "Device offline; no cached usage data is available."
+        case "timeout": return "Timed out reading local usage data. Please try again."
+        case "stale": return "Data may not be up to date."
+        default: return "No usage activity yet. It will appear here once you start chatting with pi."
+        }
+    }
+
+    func loadSessionInfo(completion: @escaping (String?, String?) -> Void) {
+        runRPC("loadSessionInfo") { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                completion(data["branch"] as? String, data["modelLine"] as? String)
+            case .failure:
+                completion(nil, nil)
+            }
+        }
+    }
+
+    func addImageData(_ data: Data, mimeType: String, completion: @escaping (Bool, String?) -> Void) {
+        let base64 = data.base64EncodedString()
+        let image = UIImage(data: data)
+        runRPC("addImages", args: ["images": [["data": base64, "mimeType": mimeType]]]) { [weak self] result in
+            switch result {
+            case .success:
+                if let self {
+                    self.pendingImagePreviews.append(PendingImagePreview(image: image, mimeType: mimeType))
+                }
+                completion(true, nil)
+            case .failure(let error):
+                completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func removeImage(at index: Int) {
+        guard index >= 0, index < pendingImagePreviews.count else { return }
+        pendingImagePreviews.remove(at: index)
+        engine?.rpc(method: "removeImage", args: ["index": index]) { _ in }
+    }
+
+    func clearImages() {
+        pendingImagePreviews.removeAll()
+        engine?.rpc(method: "clearImages", args: [:]) { _ in }
+    }
+
     func apply(json: String) {
         guard let data = json.data(using: .utf8) else { return }
         do {
@@ -902,6 +1626,35 @@ final class RelayChatStore: ObservableObject {
             engine?.enableIdentity(adminToken: savedAdminToken)
         }
 
+        devices = payload.devices
+        sessions = payload.sessions
+        selectedDeviceId = payload.selectedDeviceId
+        currentTitle = payload.currentTitle
+        currentCwd = payload.currentCwd
+        currentDeviceId = payload.currentDeviceId
+        currentDeviceName = payload.currentDeviceName
+        currentDevicePlatform = payload.currentDevicePlatform
+        currentEnc = payload.currentEnc
+        currentEncReason = payload.currentEncReason
+        inboxSections = payload.inbox
+        schedules = payload.schedules
+        usage = payload.usage
+        modelMeta = payload.modelMeta
+        history = payload.history
+        canManageDevices = payload.canManageDevices
+        pendingImageCount = payload.pendingImageCount
+        sendMode = payload.sendMode
+        serverCaps = payload.serverCaps
+        if pendingImageCount == 0 {
+            if !pendingImagePreviews.isEmpty { pendingImagePreviews = [] }
+        } else if pendingImagePreviews.count > pendingImageCount {
+            pendingImagePreviews = Array(pendingImagePreviews.prefix(pendingImageCount))
+        } else if pendingImagePreviews.count < pendingImageCount {
+            let missing = pendingImageCount - pendingImagePreviews.count
+            let placeholders = (0..<missing).map { _ in PendingImagePreview(image: nil, mimeType: "image/jpeg") }
+            pendingImagePreviews.append(contentsOf: placeholders)
+        }
+
         rooms = payload.rooms.map { room in
             SidebarRoom(
                 id: room.id,
@@ -914,7 +1667,13 @@ final class RelayChatStore: ObservableObject {
         var next: [ChatMessage] = []
         for turn in payload.turns {
             if let user = turn.user {
-                next.append(ChatMessage(id: "u:\(turn.id)", role: .user, text: user.text))
+                next.append(ChatMessage(
+                    id: "u:\(turn.id)",
+                    role: .user,
+                    text: user.text,
+                    bridgeKey: user.key ?? turn.id,
+                    failed: user.failed
+                ))
             }
             if let assistant = turn.assistant {
                 let process = assistant.segments.enumerated().map { index, segment -> ProcessSegment in
@@ -942,10 +1701,14 @@ final class RelayChatStore: ObservableObject {
                         text: assistant.text,
                         process: process,
                         durationText: duration,
-                        isRunning: assistant.isRunning
+                        isRunning: assistant.isRunning,
+                        bridgeKey: assistant.key ?? ""
                     ))
                 }
             }
+        }
+        if let lastAssistant = next.lastIndex(where: { $0.role == .assistant }) {
+            next[lastAssistant].isLastAssistant = true
         }
         messages = next
     }
