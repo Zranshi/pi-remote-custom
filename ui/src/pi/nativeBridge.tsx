@@ -43,6 +43,10 @@ import { matchExactModel, matchThinkingLevel, matchResourceCommand, parseResourc
 import { decodeTextFile, insertFileBlock, TEXT_FILE_MAX_BYTES } from "@/chat/composerTools"
 import { INSPECT_PAGES, jsonTextOf, settingsOf, sessionStateRowsOf, systemPromptViewOf } from "@/pi/model/dialogsData"
 import { changesViewOf } from "@/pi/model/changesView"
+import { fileErrorTextOf, filePayloadOf } from "@/pi/model/filePayload"
+import { filePathTarget } from "@/shell/filePreview"
+import { SETTINGS_PREFS_EVENT, loadSettingsLocal, patchSettingsLocal, SETTINGS_STORAGE_KEY } from "@/pi/settings/model"
+import { hostCommandsOf, mcpServersOf } from "@/pi/settings/pages/extensionsLogic"
 
 type BridgeImage = {
   data: string
@@ -314,6 +318,7 @@ type BridgeState = {
   roomCryptoStatus: string
   decryptFailureCount: number
   notice: string
+  uiPrompt: { kind: string; title: string; startedAt: number } | null
   viewerIdentity: {
     available: boolean
     hasIdentity: boolean
@@ -801,6 +806,9 @@ function buildState(relay: ReturnType<typeof useRelay>): BridgeState {
     roomCryptoStatus: relay.roomCryptoStatus || "",
     decryptFailureCount: relay.decryptFailureCount || 0,
     notice: typeof relay.notice?.text === "string" ? relay.notice.text : "",
+    uiPrompt: relay.uiPrompt
+      ? { kind: relay.uiPrompt.kind || "", title: relay.uiPrompt.title || "", startedAt: typeof relay.uiPrompt.startedAt === "number" ? relay.uiPrompt.startedAt : Date.now() }
+      : null,
     viewerIdentity: {
       available: !!relay.viewerIdentity?.available,
       hasIdentity: !!relay.viewerIdentity?.hasIdentity,
@@ -1070,6 +1078,43 @@ function bytesFromBase64(value: string): Uint8Array {
   const out = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
   return out
+}
+
+type ShellSession = {
+  roomId: string
+  shellId: string
+  encrypted: boolean
+  pending: Array<
+    | { type: "shell_output"; roomId: string; shellId: string; data: string; seq?: number }
+    | { type: "shell_exit"; roomId: string; shellId: string; code: number | null; signal: string | null }
+  >
+}
+
+const shellSession: ShellSession = { roomId: "", shellId: "", encrypted: false, pending: [] }
+let shellInputChain: Promise<void> = Promise.resolve()
+const SHELL_BUFFER_LIMIT = 160_000
+
+function shellCryptoOf(relay: ReturnType<typeof useRelay>): {
+  encryptShellInput?: (roomId: string, data: string) => Promise<string | null>
+  decryptShellText?: (roomId: string, ct: string) => Promise<string | null>
+} {
+  return relay as unknown as {
+    encryptShellInput?: (roomId: string, data: string) => Promise<string | null>
+    decryptShellText?: (roomId: string, ct: string) => Promise<string | null>
+  }
+}
+
+function isEncryptedRoomOf(relay: ReturnType<typeof useRelay>): boolean {
+  const room = (relay.rooms ?? []).find((item) => item.id === relay.roomId)
+  return room?.enc === true || relay.roomCryptoStatus != null
+}
+
+function postShellEvent(ev: ShellSession["pending"][number]) {
+  if (ev.type === "shell_output") {
+    post({ type: "shell_event", event: { kind: "output", shellId: ev.shellId, data: ev.data, seq: typeof ev.seq === "number" ? ev.seq : null } })
+  } else {
+    post({ type: "shell_event", event: { kind: "exit", shellId: ev.shellId, code: ev.code, signal: ev.signal } })
+  }
 }
 
 async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, args: Record<string, unknown>): Promise<unknown> {
@@ -1680,6 +1725,194 @@ async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, ar
       }
       throw new Error("Unknown host info kind")
     }
+    case "shellOpen": {
+      const roomId = relay.roomId || ""
+      if (!roomId) throw new Error("Select a session first")
+      const lazy = relay.lazySession && relay.lazySession.id === roomId ? relay.lazySession : null
+      if (lazy) throw new Error("This session hasn't been loaded yet: send a message to load it")
+      if (!relay.online) throw new Error("This session has ended, so a shell on your computer can't be opened")
+      const roomEncrypted = isEncryptedRoomOf(relay)
+      if (roomEncrypted && relay.roomCryptoStatus !== "ready") {
+        throw new Error("Waiting for the room content key; the encrypted shell can't open yet")
+      }
+      if (shellSession.shellId && (shellSession.roomId !== roomId || args.reset === true)) {
+        const old = shellSession.shellId
+        try { await relay.runCommand("shell_close", { shellId: old }) } catch { /* already closed */ }
+        shellSession.shellId = ""
+        shellSession.pending = []
+        shellSession.encrypted = false
+      }
+      const cols = typeof args.cols === "number" && Number.isFinite(args.cols) ? Math.max(20, Math.round(args.cols)) : 80
+      const rows = typeof args.rows === "number" && Number.isFinite(args.rows) ? Math.max(8, Math.round(args.rows)) : 24
+      shellSession.roomId = roomId
+      shellSession.shellId = ""
+      shellSession.encrypted = false
+      shellSession.pending = []
+      shellInputChain = Promise.resolve()
+      const res = (await relay.runCommand("shell_open", {
+        cols,
+        rows,
+        ...(roomEncrypted ? { enc: 1 } : {}),
+        ...(args.reset === true ? { reset: true } : {}),
+      })) as Record<string, unknown>
+      const shellId = typeof res?.shellId === "string" ? res.shellId : ""
+      if (!shellId) throw new Error("The shell did not start")
+      const encShell = res.enc === 1
+      if (roomEncrypted && !encShell) {
+        try { await relay.runCommand("shell_close", { shellId }) } catch { /* ignore */ }
+        throw new Error("Host does not support end-to-end encrypted interactive shells yet; please upgrade the host extension")
+      }
+      let initialBuffer = typeof res.buffer === "string" ? res.buffer : ""
+      if (encShell) {
+        initialBuffer = ""
+        if (typeof res.bufferEnc === "string" && res.bufferEnc) {
+          const decryptor = shellCryptoOf(relay).decryptShellText
+          if (!decryptor) throw new Error("Missing room content key; unable to decrypt encrypted shell scrollback")
+          const plain = await decryptor(roomId, res.bufferEnc)
+          if (plain === null) throw new Error("Failed to decrypt encrypted shell scrollback")
+          initialBuffer = plain
+        }
+      }
+      shellSession.roomId = roomId
+      shellSession.shellId = shellId
+      shellSession.encrypted = encShell
+      const baseSeq = typeof res.seq === "number" ? res.seq : null
+      const queued = shellSession.pending
+      shellSession.pending = []
+      const flush = () => {
+        for (const ev of queued) {
+          if (ev.roomId && ev.roomId !== roomId) continue
+          if (ev.type === "shell_output" && baseSeq !== null && typeof ev.seq === "number" && ev.seq <= baseSeq) continue
+          if (ev.shellId && ev.shellId !== shellId) continue
+          postShellEvent(ev)
+        }
+      }
+      if (initialBuffer) {
+        post({ type: "shell_event", event: { kind: "output", shellId, data: initialBuffer, seq: null } })
+      }
+      flush()
+      return {
+        shellId,
+        pty: res.pty === true,
+        shell: typeof res.shell === "string" ? res.shell : "shell",
+        cwd: typeof res.cwd === "string" ? res.cwd : "",
+        cols: typeof res.cols === "number" ? res.cols : cols,
+        rows: typeof res.rows === "number" ? res.rows : rows,
+        enc: encShell,
+        seq: baseSeq,
+      }
+    }
+    case "shellInput": {
+      const shellId = shellSession.shellId
+      const data = typeof args.data === "string" ? args.data : ""
+      if (!shellId) throw new Error("Shell is not running")
+      if (!data) return { ok: true }
+      const activeRoom = shellSession.roomId
+      const run = async () => {
+        if (shellSession.shellId !== shellId || shellSession.roomId !== activeRoom) return
+        if (shellSession.encrypted) {
+          const encryptor = shellCryptoOf(relay).encryptShellInput
+          if (!encryptor) throw new Error("Encrypted shell input failed: missing room content key")
+          const ct = await encryptor(activeRoom, data)
+          if (!ct) throw new Error("Encrypted shell input failed: unable to encrypt input")
+          if (shellSession.shellId !== shellId || shellSession.roomId !== activeRoom) return
+          await relay.runCommand("shell_input", { shellId, enc: 1, ct })
+          return
+        }
+        await relay.runCommand("shell_input", { shellId, data })
+      }
+      shellInputChain = shellInputChain.then(run).catch((error: unknown) => {
+        post({ type: "bridge_error", message: error instanceof Error ? error.message : String(error) })
+      })
+      await shellInputChain
+      return { ok: true }
+    }
+    case "shellResize": {
+      const shellId = shellSession.shellId
+      if (!shellId) return { ok: true }
+      const cols = typeof args.cols === "number" && Number.isFinite(args.cols) ? Math.max(20, Math.round(args.cols)) : 80
+      const rows = typeof args.rows === "number" && Number.isFinite(args.rows) ? Math.max(8, Math.round(args.rows)) : 24
+      try { await relay.runCommand("shell_resize", { shellId, cols, rows }) } catch { /* best effort */ }
+      return { ok: true }
+    }
+    case "shellClose": {
+      const requested = typeof args.shellId === "string" ? args.shellId : shellSession.shellId
+      if (requested) {
+        try { await relay.runCommand("shell_close", { shellId: requested }) } catch { /* already closed */ }
+      }
+      if (!requested || shellSession.shellId === requested) {
+        shellSession.shellId = ""
+        shellSession.pending = []
+        shellSession.encrypted = false
+      }
+      return { ok: true }
+    }
+    case "readFile": {
+      const rawPath = typeof args.path === "string" ? args.path.trim() : ""
+      const path = filePathTarget(rawPath) || rawPath
+      if (!path) throw new Error("Select a file first")
+      let payload: unknown
+      try {
+        payload = await relay.getFile(path, { forceRefresh: args.forceRefresh === true })
+      } catch (error) {
+        throw new Error(fileErrorTextOf(error))
+      }
+      const file = filePayloadOf(payload)
+      if (!file) throw new Error("The returned file data is incomplete")
+      return {
+        name: file.name || baseName(path),
+        mimeType: file.mimeType,
+        size: file.size,
+        encoding: file.encoding,
+        data: file.data,
+        truncated: file.truncated,
+        resolvedPath: file.resolvedPath || "",
+      }
+    }
+    case "readSettingsPrefs":
+    case "setSettingsPref": {
+      let storage: Storage | null = null
+      try { storage = window.localStorage } catch { storage = null }
+      if (method === "readSettingsPrefs") {
+        return { prefs: loadSettingsLocal(storage).prefs, storageKey: SETTINGS_STORAGE_KEY }
+      }
+      if (!storage) throw new Error("Local storage is unavailable in this engine")
+      const key = typeof args.key === "string" ? args.key.trim() : ""
+      if (!key) throw new Error("Missing preference key")
+      const patch: Record<string, unknown> = { [key]: args.value }
+      const next = patchSettingsLocal(storage, patch as never)
+      try { window.dispatchEvent(new Event(SETTINGS_PREFS_EVENT)) } catch { /* no-op */ }
+      return { prefs: next, storageKey: SETTINGS_STORAGE_KEY }
+    }
+    case "readExtensions": {
+      const result: Record<string, unknown> = { resources: [], mcp: [] }
+      try {
+        const data = await relay.runCommand("get_commands")
+        result.resources = hostCommandsOf(data).map((command) => ({
+          name: command.name,
+          description: command.description,
+          source: command.source,
+          manualOnly: command.manualOnly === true,
+        }))
+      } catch (error) {
+        result.resourcesError = errorText(error)
+      }
+      try {
+        const data = await relay.runCommand("get_mcp_servers")
+        result.mcp = mcpServersOf(data).map((server) => ({
+          name: server.name,
+          transport: server.transport,
+          exposure: server.exposure,
+          enabled: server.enabled,
+          connected: server.connected,
+          toolCount: server.toolCount,
+          error: server.error,
+        }))
+      } catch (error) {
+        result.mcpError = errorText(error)
+      }
+      return result
+    }
     case "refreshRemoteQueue": {
       await relay.refreshRemoteQueue()
       return { ok: true }
@@ -1980,6 +2213,21 @@ function NativeBridge() {
     }, 600)
     return () => window.clearTimeout(timer)
   }, [relay.roomId, relay.inbox, relay.authed, relay.serverCaps])
+
+  useEffect(() => {
+    if (typeof relay.subscribeShellEvents !== "function") return
+    return relay.subscribeShellEvents((ev) => {
+      const session = shellSession
+      if (!session.roomId || (ev.roomId && ev.roomId !== session.roomId)) return
+      if (!session.shellId) {
+        if (session.pending.length >= 256) session.pending.shift()
+        session.pending.push(ev)
+        return
+      }
+      if (ev.shellId && ev.shellId !== session.shellId) return
+      postShellEvent(ev)
+    })
+  }, [relay.subscribeShellEvents])
 
   useEffect(() => {
     if (timerRef.current !== null) return

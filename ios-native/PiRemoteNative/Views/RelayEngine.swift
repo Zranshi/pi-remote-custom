@@ -205,6 +205,11 @@ final class RelayEngineController: NSObject, WKScriptMessageHandler, WKNavigatio
                     self?.completeRPC(id: id, result: .failure(PiRPCError(message: message)))
                 }
             }
+        case "shell_event":
+            let event = body["event"]
+            DispatchQueue.main.async { [weak self] in
+                self?.store?.handleShellEvent(event as Any)
+            }
         case "command_ok":
             break
         case "command_error", "bridge_error":

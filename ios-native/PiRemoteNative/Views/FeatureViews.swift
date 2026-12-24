@@ -3400,6 +3400,807 @@ struct PiChangesSheet: View {
     }
 }
 
+
+// MARK: - Panels & tools (Terminal / Shell / Changes / Files)
+
+struct PiPromptSignalView: View {
+    let prompt: BridgeUiPrompt
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var now = Date()
+
+    private var elapsedText: String {
+        let seconds = max(0, Int((now.timeIntervalSince1970 * 1000 - prompt.startedAt) / 1000))
+        if seconds < 60 { return "\(seconds)s" }
+        let minutes = seconds / 60
+        let rest = seconds % 60
+        if minutes < 60 { return "\(minutes)m \(rest)s" }
+        return "\(minutes / 60)h \(minutes % 60)m"
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        HStack(spacing: 6) {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(colors.warning)
+            Text("A popup on your computer is waiting for your answer · waiting for \(elapsedText)")
+                .font(.system(size: PiTokens.fontSizeSm))
+                .foregroundColor(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            now = Date()
+        }
+    }
+}
+
+enum PiPanelTab: String, CaseIterable, Identifiable {
+    case terminal = "Terminal"
+    case shell = "Shell"
+    case changes = "Changes"
+    case files = "Files"
+    var id: String { rawValue }
+}
+
+struct PiPanelsSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var tab: PiPanelTab = .changes
+
+    init(initialTab: PiPanelTab = .changes) {
+        _tab = State(initialValue: initialTab)
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(
+                title: "Panels & tools",
+                trailingTitle: "Done",
+                trailingIcon: "arrow.clockwise",
+                onIcon: { refreshCurrent() },
+                onTrailing: { dismiss() }
+            )
+            tabPicker(colors)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            Group {
+                switch tab {
+                case .terminal:
+                    PiTerminalPanel(colors: colors)
+                case .shell:
+                    PiShellPanel(colors: colors)
+                case .changes:
+                    PiChangesContent(colors: colors)
+                case .files:
+                    PiFilesPanel(colors: colors)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .piSheetBackdrop(colors)
+        .onAppear { onTabAppear(tab) }
+        .onChange(of: tab) { next in onTabAppear(next) }
+    }
+
+    private func tabPicker(_ colors: PiColorTokens) -> some View {
+        HStack(spacing: 4) {
+            ForEach(PiPanelTab.allCases) { item in
+                let selected = item == tab
+                Button {
+                    tab = item
+                } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: PiTokens.fontSizeSm, weight: selected ? .semibold : .regular))
+                        .foregroundColor(selected ? colors.ink : colors.muted)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(selected ? colors.surface : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(colors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+    }
+
+    private func onTabAppear(_ next: PiPanelTab) {
+        switch next {
+        case .terminal: break
+        case .shell: store.openShell()
+        case .changes: store.loadChanges()
+        case .files: store.loadFileCandidates()
+        }
+    }
+
+    private func refreshCurrent() {
+        switch tab {
+        case .terminal: break
+        case .shell: if store.shellStatus != "connecting" { store.restartShell() }
+        case .changes: store.loadChanges(force: true)
+        case .files: store.loadFileCandidates()
+        }
+    }
+}
+
+struct PiChangesContent: View {
+    @EnvironmentObject private var store: RelayChatStore
+    let colors: PiColorTokens
+    @State private var expanded: Set<String> = []
+    @State private var initializedRoom = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if store.changesLoading && store.changesView == nil {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading changes…")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+                if !store.changesError.isEmpty {
+                    Text(store.changesError)
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                }
+                if let view = store.changesView {
+                    if view.files.isEmpty {
+                        PiEmptyStateView(
+                            title: "No files edited in this session yet",
+                            subtitle: "Edits and writes from this session appear here, derived from tool records rather than git status."
+                        )
+                        .padding(.horizontal, 16)
+                    } else {
+                        HStack(spacing: 10) {
+                            Text("+\(view.added)").foregroundColor(colors.success)
+                            Text("−\(view.removed)").foregroundColor(colors.danger)
+                            Text("\(view.files.count) file\(view.files.count == 1 ? "" : "s") changed")
+                                .foregroundColor(colors.muted)
+                            Spacer(minLength: 0)
+                        }
+                        .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                        .padding(.horizontal, 16)
+                        ForEach(view.files) { file in
+                            fileCard(file)
+                                .padding(.horizontal, 16)
+                        }
+                        if view.truncated {
+                            Text("Some change patches are longer than the transfer limit, so only the beginning is shown; counts are lower bounds.")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 16)
+                        }
+                    }
+                } else if !store.changesLoading && store.changesError.isEmpty && !store.roomId.isEmpty {
+                    PiEmptyStateView(
+                        title: "No files edited in this session yet",
+                        subtitle: "Edits and writes from this session appear here."
+                    )
+                    .padding(.horizontal, 16)
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .onAppear {
+            store.loadChanges()
+            syncExpanded()
+        }
+        .onChange(of: store.changesView) { _ in syncExpanded() }
+        .onChange(of: store.roomId) { _ in syncExpanded() }
+    }
+
+    private func syncExpanded() {
+        guard initializedRoom != store.roomId else { return }
+        initializedRoom = store.roomId
+        if let first = store.changesView?.files.first { expanded = [first.path] }
+        else { expanded = [] }
+    }
+
+    private func fileCard(_ file: BridgeChangeFile) -> some View {
+        let open = expanded.contains(file.path)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if open { expanded.remove(file.path) } else { expanded.insert(file.path) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(colors.muted)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text(file.path)
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .medium, design: .monospaced))
+                        .foregroundColor(colors.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if file.isNew {
+                        Text("New")
+                            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                            .foregroundColor(colors.accentText)
+                            .padding(.horizontal, 6)
+                            .frame(height: 20)
+                            .background(colors.accentSoft)
+                            .clipShape(Capsule())
+                    }
+                    Spacer(minLength: 0)
+                    if file.added > 0 {
+                        Text("+\(file.added)")
+                            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                            .foregroundColor(colors.success)
+                    }
+                    if file.removed > 0 {
+                        Text("−\(file.removed)")
+                            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                            .foregroundColor(colors.danger)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 42)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                Rectangle().fill(colors.strokeSoft).frame(height: 0.5)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(file.rows.enumerated()), id: \.offset) { _, row in
+                            diffRow(row)
+                        }
+                    }
+                }
+            }
+        }
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
+    }
+
+    @ViewBuilder
+    private func diffRow(_ row: BridgeChangeRow) -> some View {
+        if row.kind == "fold" {
+            let text = (row.label?.isEmpty == false ? row.label : nil) ?? "\(row.count ?? 0) unchanged lines"
+            HStack {
+                Spacer(minLength: 0)
+                Text(text)
+                    .font(.system(size: PiTokens.fontSizeXs))
+                    .foregroundColor(colors.muted)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .background(colors.surfaceMuted)
+        } else {
+            let prefix = row.kind == "add" ? "+" : row.kind == "del" ? "−" : " "
+            let color: Color = row.kind == "add" ? colors.success : row.kind == "del" ? colors.danger : colors.ink2
+            let background: Color = row.kind == "add" ? colors.success.opacity(0.10) : row.kind == "del" ? colors.danger.opacity(0.10) : Color.clear
+            HStack(alignment: .top, spacing: 0) {
+                Text(row.n.map(String.init) ?? "")
+                    .frame(width: 38, alignment: .trailing)
+                    .foregroundColor(colors.muted)
+                Text(prefix)
+                    .frame(width: 18)
+                    .foregroundColor(color)
+                Text(row.text.isEmpty ? " " : row.text)
+                    .foregroundColor(row.kind == "context" ? colors.ink2 : colors.ink)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+            .padding(.vertical, 2)
+            .background(background)
+        }
+    }
+}
+
+// MARK: - Terminal panel
+
+struct PiTerminalPanel: View {
+    @EnvironmentObject private var store: RelayChatStore
+    let colors: PiColorTokens
+
+    private var recentBashTools: [ToolCall] {
+        var result: [ToolCall] = []
+        for message in store.messages.reversed() {
+            for segment in message.process.reversed() {
+                if case .tools(let tools) = segment.content {
+                    for tool in tools.reversed() where tool.kind == .bash {
+                        result.append(tool)
+                        if result.count >= 20 { return result }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if recentBashTools.isEmpty {
+                    PiEmptyStateView(
+                        title: "No terminal commands in this session yet",
+                        subtitle: "Bash commands and their output from the current session appear here."
+                    )
+                    .padding(.horizontal, 16)
+                } else {
+                    Text("Recent commands from this session")
+                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                        .foregroundColor(colors.muted)
+                        .padding(.horizontal, 16)
+                    ForEach(recentBashTools) { tool in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(tool.status == .running ? colors.warning : tool.status == .completed ? colors.success : colors.danger)
+                                    .frame(width: 7, height: 7)
+                                Text("$ \(tool.displayDetail)")
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .medium, design: .monospaced))
+                                    .foregroundColor(colors.ink)
+                                    .lineLimit(2)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 0)
+                            }
+                            if !tool.output.isEmpty {
+                                Text(tool.output)
+                                    .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                                    .foregroundColor(colors.ink2)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
+                        .padding(.horizontal, 16)
+                    }
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+    }
+}
+
+// MARK: - Shell panel
+
+struct PiShellPanel: View {
+    @EnvironmentObject private var store: RelayChatStore
+    let colors: PiColorTokens
+    @State private var input = ""
+
+    private var statusText: String {
+        switch store.shellStatus {
+        case "connecting": return "Connecting…"
+        case "running":
+            let cwd = store.shellCwd
+            return cwd.isEmpty ? (store.shellShell.isEmpty ? "Shell" : store.shellShell) : "\(store.shellShell) · \(cwd)"
+        case "exited": return "Exited"
+        case "error": return store.shellError.isEmpty ? "Error" : store.shellError
+        default: return "Shell not running"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(store.shellStatus == "running" ? colors.success : store.shellStatus == "connecting" ? colors.warning : colors.muted)
+                    .frame(width: 7, height: 7)
+                Text(statusText)
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                    .foregroundColor(colors.ink2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if store.shellEncrypted {
+                    Text("encrypted")
+                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                        .foregroundColor(colors.accentText)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .background(colors.accentSoft)
+                        .clipShape(Capsule())
+                }
+                Spacer(minLength: 0)
+                shellToolButton("trash", label: "Clear") { store.clearShellLog() }
+                shellToolButton("doc.on.doc", label: "Copy") {
+                    UIPasteboard.general.string = store.shellLog
+                    store.flash("Shell output copied")
+                }
+                shellToolButton("arrow.clockwise", label: "Restart") { store.restartShell() }
+                shellToolButton("stop.fill", label: "Interrupt") { store.sendShellInput("\u{03}") }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            if store.shellStatus == "error" {
+                Text(store.shellError)
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(colors.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if store.shellLog.isEmpty {
+                        Text(store.shellStatus == "connecting" ? "Starting shell…" : "Shell output appears here.")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 16)
+                    } else {
+                        Text(store.shellLog)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(colors.ink)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                    }
+                    Color.clear.frame(height: 1).id("shell-bottom")
+                }
+                .onChange(of: store.shellLog) { _ in
+                    DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("shell-bottom", anchor: .bottom) } }
+                }
+                .onAppear {
+                    DispatchQueue.main.async { proxy.scrollTo("shell-bottom", anchor: .bottom) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(colors.surfaceMuted)
+            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    shellKey("Esc", "\u{1B}")
+                    shellKey("Tab", "\t")
+                    shellKey("↑", "\u{1B}[A")
+                    shellKey("↓", "\u{1B}[B")
+                    shellKey("←", "\u{1B}[D")
+                    shellKey("→", "\u{1B}[C")
+                    shellKey("^C", "\u{03}")
+                    shellKey("^D", "\u{04}")
+                    shellKey("^Z", "\u{1A}")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+            HStack(spacing: 8) {
+                TextField("Send command…", text: $input)
+                    .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                    .foregroundColor(colors.ink)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .onSubmit { submitInput() }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 42)
+                    .piSheetCard(colors, radius: PiTokens.radiusControl)
+                Button(action: submitInput) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(colors.canvas)
+                        .frame(width: 42, height: 42)
+                        .background(store.shellStatus == "running" ? colors.ink : colors.muted.opacity(0.5))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.shellStatus != "running")
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 20)
+            .padding(.top, 2)
+        }
+        .onAppear { store.openShell() }
+    }
+
+    private func shellToolButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(colors.ink2)
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.plain)
+        .piGlassPill(colors, interactive: false)
+        .accessibilityLabel(label)
+    }
+
+    private func shellKey(_ title: String, _ data: String) -> some View {
+        Button {
+            store.sendShellInput(data)
+        } label: {
+            Text(title)
+                .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                .foregroundColor(colors.ink2)
+                .padding(.horizontal, 9)
+                .frame(height: 30)
+        }
+        .buttonStyle(.plain)
+        .piGlassPill(colors, interactive: false)
+        .disabled(store.shellStatus != "running")
+    }
+
+    private func submitInput() {
+        let text = input
+        input = ""
+        store.sendShellInput(text + "\r")
+    }
+}
+
+// MARK: - Files panel
+
+struct PiFilesPanel: View {
+    @EnvironmentObject private var store: RelayChatStore
+    let colors: PiColorTokens
+    @State private var path = ""
+    @State private var file: BridgeFilePayload?
+    @State private var loading = false
+    @State private var errorText = ""
+    @State private var requestedPath = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                TextField("File path in this session directory", text: $path)
+                    .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                    .foregroundColor(colors.ink)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .onSubmit { openFile(path) }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 42)
+                    .piSheetCard(colors, radius: PiTokens.radiusControl)
+                Button {
+                    openFile(path)
+                } label: {
+                    Text("Open")
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                        .foregroundColor(colors.canvas)
+                        .padding(.horizontal, 14)
+                        .frame(height: 42)
+                        .background(path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? colors.muted.opacity(0.5) : colors.ink)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(loading || path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+            if loading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading file…")
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+            if !errorText.isEmpty {
+                Text(errorText)
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(colors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+            if let loaded = file {
+                fileView(loaded)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Files referenced in this session")
+                            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                            .foregroundColor(colors.muted)
+                        if store.fileCandidates.isEmpty {
+                            Text("No file references in this session yet. Enter a path above to preview a file inside the session directory.")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            ForEach(store.fileCandidates) { item in
+                                Button {
+                                    path = item.path
+                                    openFile(item.path)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "doc.text")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(colors.muted)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.label)
+                                                .font(.system(size: PiTokens.fontSizeMd, weight: .medium))
+                                                .foregroundColor(colors.ink)
+                                                .lineLimit(1)
+                                            if item.path != item.label {
+                                                Text(item.path)
+                                                    .font(.system(size: PiTokens.fontSizeXs, design: .monospaced))
+                                                    .foregroundColor(colors.muted)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(colors.muted)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 48)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .piSheetCard(colors, radius: PiTokens.radiusControl)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+        .onAppear { store.loadFileCandidates() }
+    }
+
+    @ViewBuilder
+    private func fileView(_ loaded: BridgeFilePayload) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(loaded.name.isEmpty ? (loaded.resolvedPath.isEmpty ? requestedPath : loaded.resolvedPath) : loaded.name)
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold, design: .monospaced))
+                    .foregroundColor(colors.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let size = loaded.size {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                        .font(.system(size: PiTokens.fontSizeXs))
+                        .foregroundColor(colors.muted)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    UIPasteboard.general.string = loaded.isText ? loaded.data : (loaded.resolvedPath.isEmpty ? requestedPath : loaded.resolvedPath)
+                    store.flash(loaded.isText ? "File contents copied" : "File path copied")
+                } label: {
+                    Text(loaded.isText ? "Copy" : "Copy path")
+                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                        .foregroundColor(colors.ink2)
+                        .padding(.horizontal, 9)
+                        .frame(height: 28)
+                }
+                .buttonStyle(.plain)
+                .piGlassPill(colors, interactive: false)
+                Button {
+                    file = nil
+                    errorText = ""
+                    requestedPath = ""
+                } label: {
+                    Text("Close")
+                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                        .foregroundColor(colors.ink2)
+                        .padding(.horizontal, 9)
+                        .frame(height: 28)
+                }
+                .buttonStyle(.plain)
+                .piGlassPill(colors, interactive: false)
+            }
+            .padding(.horizontal, 16)
+            if !loaded.resolvedPath.isEmpty && !requestedPath.isEmpty && loaded.resolvedPath != requestedPath {
+                Text(loaded.resolvedPath)
+                    .font(.system(size: PiTokens.fontSizeXs, design: .monospaced))
+                    .foregroundColor(colors.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 16)
+            }
+            if loaded.truncated {
+                Text("Showing the first 5 MB only.")
+                    .font(.system(size: PiTokens.fontSizeXs))
+                    .foregroundColor(colors.warning)
+                    .padding(.horizontal, 16)
+            }
+            if loaded.isImage {
+                if let data = Data(base64Encoded: loaded.data), let image = UIImage(data: data) {
+                    ScrollView([.vertical, .horizontal]) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: 560)
+                            .padding(12)
+                    }
+                } else {
+                    Text("The original image data is empty or in an invalid format")
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.danger)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+                }
+            } else if loaded.isText {
+                textPreview(loaded.data)
+            } else {
+                Text("This file can't be previewed: only UTF-8 text and PNG / JPEG / GIF / WebP images are supported")
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(colors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.bottom, 12)
+    }
+
+    private func textPreview(_ text: String) -> some View {
+        let allLines = text.components(separatedBy: "\n")
+        let maxLines = 4000
+        let shown = allLines.prefix(maxLines)
+        let limited = allLines.count > maxLines
+        return ScrollView([.vertical, .horizontal]) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { index, line in
+                    HStack(alignment: .top, spacing: 0) {
+                        Text("\(index + 1)")
+                            .frame(width: 44, alignment: .trailing)
+                            .foregroundColor(colors.muted)
+                        Rectangle().fill(colors.strokeSoft).frame(width: 0.5).padding(.horizontal, 8)
+                        Text(line.isEmpty ? " " : line)
+                            .foregroundColor(colors.ink)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                    .padding(.vertical, 1)
+                }
+                if limited {
+                    Text("Preview limited to the first \(maxLines) lines.")
+                        .font(.system(size: PiTokens.fontSizeXs))
+                        .foregroundColor(colors.muted)
+                        .padding(.top, 8)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .background(colors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+    }
+
+    private func openFile(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !loading else { return }
+        loading = true
+        errorText = ""
+        requestedPath = trimmed
+        store.readFile(path: trimmed) { result in
+            loading = false
+            switch result {
+            case .success(let payload):
+                file = payload
+                path = payload.resolvedPath.isEmpty ? trimmed : payload.resolvedPath
+            case .failure(let error):
+                file = nil
+                errorText = error.localizedDescription
+            }
+        }
+    }
+}
+
+
 // MARK: - Compact / host info / inspect
 
 struct PiCompactSheet: View {

@@ -252,7 +252,95 @@ struct BridgePayload: Codable {
     let roomCryptoStatus: String
     let decryptFailureCount: Int
     let notice: String
+    let uiPrompt: BridgeUiPrompt?
     let viewerIdentity: BridgeViewerIdentity
+}
+
+struct BridgeUiPrompt: Codable, Equatable {
+    let kind: String
+    let title: String
+    let startedAt: Double
+}
+
+struct BridgeFilePayload: Codable, Equatable {
+    let name: String
+    let mimeType: String
+    let size: Double?
+    let encoding: String
+    let data: String
+    let truncated: Bool
+    let resolvedPath: String
+
+    var isImage: Bool { encoding == "base64" && mimeType.lowercased().hasPrefix("image/") }
+    var isText: Bool { encoding == "utf8" }
+}
+
+struct BridgeHostCommand: Codable, Equatable, Identifiable {
+    let name: String
+    let description: String
+    let source: String
+    let manualOnly: Bool
+    var id: String { name }
+}
+
+struct BridgeMcpServer: Codable, Equatable, Identifiable {
+    let name: String
+    let transport: String
+    let exposure: String
+    let enabled: Bool
+    let connected: Bool
+    let toolCount: Int?
+    let error: String
+    var id: String { name }
+}
+
+struct BridgeExtensions: Codable, Equatable {
+    let resources: [BridgeHostCommand]
+    let resourcesError: String?
+    let mcp: [BridgeMcpServer]
+    let mcpError: String?
+}
+
+struct BridgeSettingsPrefs: Codable, Equatable {
+    var startView: String
+    var sidebarPersistentSearch: Bool
+    var language: String
+    var sendKey: String
+    var autoScroll: Bool
+    var autoArchive: String
+    var micDevice: String
+    var speechToText: Bool
+    var dictationShortcut: String
+    var newSessionMode: String
+    var newSessionAutoTitle: Bool
+    var syncDeleteSession: Bool
+    var appearanceTheme: String
+    var accent: String
+    var fontSize: String
+    var density: String
+    var reducedMotion: Bool
+    var contentWidth: Int
+    var uiFont: String
+    var monoFont: String
+    var notifyWaiting: Bool
+    var notifyError: Bool
+    var notifyComplete: Bool
+    var notifyOnlyWhenAway: Bool
+    var notifySound: Bool
+    var notifyBadge: Bool
+    var notifySystem: Bool
+    var shortcuts: [String: [String]]
+    var approvalUseAllowlist: Bool
+    var approvalScope: String
+    var approvalUnlockHighRisk: Bool
+    var approvalAllowlist: [String]
+    var retention: String
+    var privacyMode: Bool
+    var autoConnectDevice: Bool
+    var defaultDeviceId: String
+    var usageMetric: String
+    var usageRange: String
+    var monthlyTokenBudget: Int
 }
 
 struct BridgeImage: Codable, Equatable {
@@ -886,6 +974,7 @@ final class RelayChatStore: ObservableObject {
     @Published var roomCryptoStatus: String = ""
     @Published var decryptFailureCount: Int = 0
     @Published var notice: String = ""
+    @Published var uiPrompt: BridgeUiPrompt?
     @Published var dialogs: [ChatDialog] = []
     @Published var dialogError: String = ""
     @Published var identityAvailable: Bool = false
@@ -958,7 +1047,22 @@ final class RelayChatStore: ObservableObject {
     @Published var changesLoading: Bool = false
     @Published var changesError: String = ""
     @Published var changesLoadedRoomId: String = ""
+    @Published var shellLog: String = ""
+    @Published var shellStatus: String = "idle"
+    @Published var shellShell: String = ""
+    @Published var shellCwd: String = ""
+    @Published var shellEncrypted: Bool = false
+    @Published var shellError: String = ""
+    @Published var settingsPrefs: BridgeSettingsPrefs?
+    @Published var settingsPrefsLoading: Bool = false
+    @Published var settingsPrefsError: String = ""
+    @Published var extensionsInfo: BridgeExtensions?
+    @Published var extensionsLoading: Bool = false
+    @Published var extensionsError: String = ""
+    @Published var fileCandidates: [BridgeFileRef] = []
 
+    private var shellId: String = ""
+    private var shellRoomId: String = ""
     private var toastToken: Int = 0
     private var draftOwnerRoomId: String = ""
     private var lastDraftFromEngine: String = ""
@@ -2300,6 +2404,223 @@ final class RelayChatStore: ObservableObject {
         }
     }
 
+    // MARK: - Shell, files, settings prefs, extensions
+
+    private func decodeRPC<T: Decodable>(_ type: T.Type, from value: Any) -> T? {
+        guard JSONSerialization.isValidJSONObject(value),
+              let data = try? JSONSerialization.data(withJSONObject: value, options: []),
+              let decoded = try? JSONDecoder().decode(T.self, from: data) else { return nil }
+        return decoded
+    }
+
+    private func sanitizeShellOutput(_ text: String) -> String {
+        var value = text.replacingOccurrences(of: "\r\n", with: "\n")
+        value = value.replacingOccurrences(of: "\u{001B}\\][^\u{0007}\u{001B}]*(?:\u{0007}|\u{001B}\\\\)", with: "", options: .regularExpression)
+        value = value.replacingOccurrences(of: "\u{001B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        value = value.replacingOccurrences(of: "\u{001B}[@-_]", with: "", options: .regularExpression)
+        value = value.replacingOccurrences(of: "\r", with: "")
+        return value
+    }
+
+    private func appendShellLog(_ text: String) {
+        guard !text.isEmpty else { return }
+        let combined = shellLog + sanitizeShellOutput(text)
+        if combined.count > 160_000 {
+            shellLog = String(combined.suffix(160_000))
+        } else {
+            shellLog = combined
+        }
+    }
+
+    func clearShellLog() {
+        shellLog = ""
+    }
+
+    func openShell(reset: Bool = false) {
+        guard !roomId.isEmpty else { flash("Select a session first"); return }
+        if !reset && (shellStatus == "running" || shellStatus == "connecting") && shellRoomId == roomId {
+            return
+        }
+        shellRoomId = roomId
+        shellStatus = "connecting"
+        shellError = ""
+        if reset {
+            shellLog = ""
+            shellShell = ""
+            shellCwd = ""
+            shellEncrypted = false
+        }
+        runRPC("shellOpen", args: ["cols": 80, "rows": 24, "reset": reset]) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let value):
+                let dict = value as? [String: Any] ?? [:]
+                guard let id = dict["shellId"] as? String, !id.isEmpty else {
+                    self.shellStatus = "error"
+                    self.shellError = "The shell did not start"
+                    return
+                }
+                self.shellId = id
+                self.shellShell = dict["shell"] as? String ?? "shell"
+                self.shellCwd = dict["cwd"] as? String ?? ""
+                self.shellEncrypted = dict["enc"] as? Bool ?? false
+                self.shellStatus = "running"
+            case .failure(let error):
+                self.shellStatus = "error"
+                self.shellError = error.localizedDescription
+                self.appendShellLog("\n[\(error.localizedDescription)]\n")
+            }
+        }
+    }
+
+    func restartShell() {
+        shellStatus = "connecting"
+        shellError = ""
+        openShell(reset: true)
+    }
+
+    func closeShell() {
+        let current = shellId
+        shellId = ""
+        shellStatus = "idle"
+        shellError = ""
+        if !current.isEmpty {
+            engine?.rpc(method: "shellClose", args: ["shellId": current]) { _ in }
+        }
+    }
+
+    func sendShellInput(_ data: String) {
+        guard !shellId.isEmpty, !data.isEmpty else { return }
+        runRPC("shellInput", args: ["data": data]) { [weak self] result in
+            if case .failure(let error) = result {
+                self?.flutterMsg(error.localizedDescription)
+            }
+        }
+    }
+
+    private func flutterMsg(_ message: String) {
+        shellError = message
+        flash(message)
+    }
+
+    func resizeShell(cols: Int, rows: Int) {
+        guard !shellId.isEmpty else { return }
+        engine?.rpc(method: "shellResize", args: ["cols": cols, "rows": rows]) { _ in }
+    }
+
+    func handleShellEvent(_ raw: Any) {
+        guard let event = raw as? [String: Any] else { return }
+        let eventShellId = event["shellId"] as? String ?? ""
+        guard !shellId.isEmpty, eventShellId == shellId else { return }
+        let kind = event["kind"] as? String ?? ""
+        if kind == "output" {
+            appendShellLog(event["data"] as? String ?? "")
+            return
+        }
+        if kind == "exit" {
+            let code = event["code"] as? Int
+            let signal = event["signal"] as? String
+            shellStatus = "exited"
+            shellId = ""
+            let label: String
+            if let code { label = "code \(code)" }
+            else if let signal, !signal.isEmpty { label = "signal \(signal)" }
+            else { label = "closed" }
+            appendShellLog("\n[Process exited: \(label)]\n")
+        }
+    }
+
+    func readFile(path: String, forceRefresh: Bool = false, completion: @escaping (Result<BridgeFilePayload, Error>) -> Void) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            completion(.failure(PiRPCError(message: "Select a file first")))
+            return
+        }
+        runRPC("readFile", args: ["path": trimmed, "forceRefresh": forceRefresh]) { result in
+            switch result {
+            case .success(let value):
+                guard let payload = self.decodeRPC(BridgeFilePayload.self, from: value as Any) else {
+                    completion(.failure(PiRPCError(message: "The returned file data is incomplete")))
+                    return
+                }
+                completion(.success(payload))
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
+    func loadSettingsPrefs() {
+        settingsPrefsLoading = true
+        settingsPrefsError = ""
+        runRPC("readSettingsPrefs") { [weak self] result in
+            guard let self else { return }
+            self.settingsPrefsLoading = false
+            switch result {
+            case .success(let value):
+                let dict = value as? [String: Any] ?? [:]
+                if let prefs = dict["prefs"], let decoded = self.decodeRPC(BridgeSettingsPrefs.self, from: prefs) {
+                    self.settingsPrefs = decoded
+                } else {
+                    self.settingsPrefsError = "Could not read preferences"
+                }
+            case .failure(let error):
+                self.settingsPrefsError = error.localizedDescription
+            }
+        }
+    }
+
+    func setSettingsPref(key: String, value: Any) {
+        runRPC("setSettingsPref", args: ["key": key, "value": value]) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let raw):
+                let dict = raw as? [String: Any] ?? [:]
+                if let prefs = dict["prefs"], let decoded = self.decodeRPC(BridgeSettingsPrefs.self, from: prefs) {
+                    self.settingsPrefs = decoded
+                    if key == "appearanceTheme",
+                       let nextTheme = PiAppTheme(rawValue: decoded.appearanceTheme) {
+                        self.setTheme(nextTheme)
+                    }
+                }
+            case .failure(let error):
+                self.settingsPrefsError = error.localizedDescription
+            }
+        }
+    }
+
+    func loadFileCandidates() {
+        runRPC("mentionCandidates", args: ["query": ""]) { [weak self] result in
+            guard let self else { return }
+            if case .success(let value) = result {
+                let dict = value as? [String: Any] ?? [:]
+                if let files = dict["files"],
+                   let decoded = self.decodeRPC([BridgeFileRef].self, from: files) {
+                    self.fileCandidates = decoded
+                }
+            }
+        }
+    }
+
+    func loadExtensions() {
+        extensionsLoading = true
+        extensionsError = ""
+        runRPC("readExtensions") { [weak self] result in
+            guard let self else { return }
+            self.extensionsLoading = false
+            switch result {
+            case .success(let value):
+                if let decoded = self.decodeRPC(BridgeExtensions.self, from: value as Any) {
+                    self.extensionsInfo = decoded
+                } else {
+                    self.extensionsError = "Could not read extensions"
+                }
+            case .failure(let error):
+                self.extensionsError = error.localizedDescription
+            }
+        }
+    }
+
     func apply(json: String) {
         guard let data = json.data(using: .utf8) else { return }
         do {
@@ -2322,6 +2643,7 @@ final class RelayChatStore: ObservableObject {
         roomCryptoStatus = payload.roomCryptoStatus
         decryptFailureCount = payload.decryptFailureCount
         notice = payload.notice
+        uiPrompt = payload.uiPrompt
         dialogs = payload.dialogs.map { dialog in
             ChatDialog(
                 dialogId: dialog.dialogId,
@@ -2366,6 +2688,18 @@ final class RelayChatStore: ObservableObject {
             changesLoading = false
             changesError = ""
             changesLoadedRoomId = ""
+            let oldShellId = shellId
+            shellId = ""
+            shellRoomId = ""
+            shellLog = ""
+            shellStatus = "idle"
+            shellShell = ""
+            shellCwd = ""
+            shellEncrypted = false
+            shellError = ""
+            if !oldShellId.isEmpty {
+                engine?.rpc(method: "shellClose", args: ["shellId": oldShellId]) { _ in }
+            }
         }
         roomId = payload.roomId
         serverName = payload.serverName

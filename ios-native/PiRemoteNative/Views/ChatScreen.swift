@@ -172,6 +172,10 @@ struct ChatScreen: View {
                     ApprovalCardView(dialog: dialog)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
+                } else if let prompt = store.uiPrompt {
+                    PiPromptSignalView(prompt: prompt)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
                 }
                 ComposerView(onOpenPalette: onOpenPalette)
                     .disabled(store.dialogs.contains(where: { $0.answerable }))
@@ -179,7 +183,7 @@ struct ChatScreen: View {
         }
         .background(colors.canvas.ignoresSafeArea())
         .sheet(isPresented: $showChanges) {
-            PiChangesSheet()
+            PiPanelsSheet()
                 .environmentObject(store)
                 .preferredColorScheme(store.theme.colorScheme)
         }

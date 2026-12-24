@@ -46,7 +46,9 @@ struct SidebarView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(colors.ink)
                         .frame(width: 40, height: 40)
-                        .piGlassSurface(AnyShape(Circle()), fallbackFill: colors.surface, fallbackStroke: colors.stroke, interactive: true)
+                        .background(colors.surface)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(colors.strokeSoft, lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search")
@@ -100,7 +102,8 @@ struct SidebarView: View {
                     .foregroundColor(colors.canvas)
                     .padding(.horizontal, 16)
                     .frame(height: 46)
-                    .piGlassSurface(AnyShape(Capsule()), fallbackFill: colors.ink, fallbackStroke: .clear, interactive: true, tint: colors.ink)
+                    .background(colors.ink)
+                    .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
 
@@ -111,7 +114,8 @@ struct SidebarView: View {
                         .font(.system(size: 19, weight: .bold, design: .serif))
                         .foregroundColor(.white)
                         .frame(width: 42, height: 42)
-                        .piGlassSurface(AnyShape(Circle()), fallbackFill: Color(hex: "#8A6A2F"), fallbackStroke: .clear, interactive: true, tint: Color(hex: "#8A6A2F"))
+                        .background(Color(hex: "#8A6A2F"))
+                        .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Settings")

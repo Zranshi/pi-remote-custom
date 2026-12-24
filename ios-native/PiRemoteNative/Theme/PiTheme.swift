@@ -81,33 +81,30 @@ extension View {
 
 
 extension View {
-    /// Card surface for modal sheets: Liquid Glass on iOS 26, flat token surface on older iOS.
+    /// Flat ChatGPT-style card surface used inside sheets and secondary pages (no Liquid Glass).
     func piSheetCard(
         _ colors: PiColorTokens,
         radius: CGFloat = PiTokens.radiusCard,
         interactive: Bool = false
     ) -> some View {
-        piGlassSurface(
-            AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous)),
-            fallbackFill: colors.surfaceMuted,
-            fallbackStroke: colors.strokeSoft,
-            interactive: interactive
-        )
-        .compositingGroup()
-        .shadow(color: Color.black.opacity(0.07), radius: 10, x: 0, y: 4)
+        self
+            .background(interactive ? colors.surface : colors.surfaceMuted)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(colors.strokeSoft, lineWidth: 0.5)
+            )
     }
 
-    /// Glass capsule pill for secondary / toolbar buttons inside sheets.
+    /// Flat capsule pill for secondary / toolbar buttons inside sheets (no Liquid Glass).
     func piGlassPill(_ colors: PiColorTokens, interactive: Bool = true) -> some View {
-        piGlassSurface(
-            AnyShape(Capsule()),
-            fallbackFill: colors.surface,
-            fallbackStroke: colors.strokeSoft,
-            interactive: interactive
-        )
+        self
+            .background(interactive ? colors.surface : colors.surfaceMuted)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(colors.strokeSoft, lineWidth: 0.5))
     }
 
-    /// Sheet backdrop: translucent Liquid Glass material on iOS 26, opaque canvas on older iOS.
+    /// Flat opaque sheet backdrop matching ChatGPT sheets (no glass material).
     func piSheetBackdrop(_ colors: PiColorTokens) -> some View {
         modifier(PiSheetBackdropModifier(colors: colors))
     }
@@ -118,20 +115,10 @@ private struct PiSheetBackdropModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 16.4, *) {
             content
-                .background(
-                    ZStack {
-                        Rectangle().fill(.ultraThinMaterial)
-                        LinearGradient(
-                            colors: [colors.surface.opacity(0.55), colors.canvas.opacity(0.80)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                    .ignoresSafeArea()
-                )
-                .presentationBackground(.clear)
+                .background(colors.canvas.ignoresSafeArea())
+                .presentationBackground(colors.canvas)
                 .presentationDragIndicator(.visible)
         } else {
             content
