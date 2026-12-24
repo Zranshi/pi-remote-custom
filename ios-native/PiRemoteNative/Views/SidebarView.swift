@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SidebarRoom: Identifiable, Equatable {
     let id: String
@@ -17,8 +18,16 @@ struct SidebarView: View {
     let onOpenDevices: () -> Void
     let onOpenUsage: () -> Void
     let onOpenNewChat: () -> Void
+    let onOpenSessionMenu: () -> Void
     let onSettings: () -> Void
     let onConnection: () -> Void
+    @State private var renameTarget: BridgeSession?
+    @State private var renameText = ""
+    @State private var showRename = false
+    @State private var deleteTarget: BridgeSession?
+    @State private var showDeleteConfirm = false
+    @State private var exportTarget: BridgeSession?
+    @State private var showTree = false
 
     private var inboxBadge: Int {
         store.inboxSections.reduce(0) { $0 + $1.rows.count }
@@ -111,6 +120,109 @@ struct SidebarView: View {
             .padding(.bottom, 14)
         }
         .background(colors.canvas.ignoresSafeArea())
+        .sheet(item: $exportTarget) { row in
+            PiExportSheet(
+                sessionId: row.id,
+                deviceId: row.deviceId,
+                title: row.title,
+                isCurrent: row.current || row.id == store.roomId
+            )
+            .environmentObject(store)
+        }
+        .sheet(isPresented: $showTree) {
+            PiTreeSheet().environmentObject(store)
+        }
+        .alert("Rename session", isPresented: $showRename) {
+            TextField("Session name", text: $renameText)
+            Button("Save") {
+                guard let target = renameTarget else { return }
+                store.renameSession(target, name: renameText) { ok, message in
+                    if !ok { store.flash(message ?? "Rename failed") }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Delete session?", isPresented: $showDeleteConfirm) {
+            Button("Delete", role: .destructive) {
+                guard let target = deleteTarget else { return }
+                store.deleteSession(target) { ok, message in
+                    store.flash(message ?? (ok ? "Deleted" : "Delete failed"))
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("“\(deleteTarget?.title ?? "This session")” will be deleted from its device. This cannot be undone.")
+        }
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(_ row: BridgeSession, colors: PiColorTokens) -> some View {
+        let current = row.current || row.id == store.roomId
+        if current {
+            Button {
+                onOpenSessionMenu()
+            } label: {
+                Label("Session menu", systemImage: "ellipsis.circle")
+            }
+        }
+        Button {
+            renameTarget = row
+            renameText = row.title
+            showRename = true
+        } label: {
+            Label("Rename…", systemImage: "pencil")
+        }
+        .disabled(current && store.isStreaming)
+        if !current {
+            Button {
+                store.forkSessionFile(row) { ok, message in
+                    store.flash(message ?? (ok ? "Branched into a new session" : "Branching failed"))
+                }
+            } label: {
+                Label("Fork to new session", systemImage: "arrow.triangle.branch")
+            }
+            .disabled(row.busy)
+        }
+        Button {
+            exportTarget = row
+        } label: {
+            Label("Export…", systemImage: "square.and.arrow.up")
+        }
+        if current {
+            Button {
+                showTree = true
+            } label: {
+                Label("Session tree…", systemImage: "list.bullet.indent")
+            }
+        }
+        Button {
+            onOpenScheduled()
+        } label: {
+            Label("Scheduled messages", systemImage: "clock")
+        }
+        Button {
+            UIPasteboard.general.string = row.id
+            store.flash("Session ID copied")
+        } label: {
+            Label("Copy session ID", systemImage: "number")
+        }
+        if !row.cwd.isEmpty {
+            Button {
+                UIPasteboard.general.string = row.cwd
+                store.flash("Working directory copied")
+            } label: {
+                Label("Copy working directory", systemImage: "folder")
+            }
+        }
+        if !current {
+            Divider()
+            Button(role: .destructive) {
+                deleteTarget = row
+                showDeleteConfirm = true
+            } label: {
+                Label("Delete…", systemImage: "trash")
+            }
+        }
     }
 
     private func navRow(icon: String, title: String, badge: Int = 0, colors: PiColorTokens, action: @escaping () -> Void) -> some View {
@@ -184,6 +296,7 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { rowContextMenu(row, colors: colors) }
     }
 
     private func sectionLabel(_ title: String, colors: PiColorTokens) -> some View {

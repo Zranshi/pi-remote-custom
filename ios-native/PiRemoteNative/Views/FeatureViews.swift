@@ -736,6 +736,12 @@ struct PiDevicesView: View {
     @EnvironmentObject private var store: RelayChatStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @State private var adminInput = ""
+    @State private var pairing: PairCodeResult?
+    @State private var generating = false
+    @State private var error = ""
+    @State private var diagDevice: BridgeDevice?
+    @State private var revokeTarget: BridgeDevice?
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
@@ -764,65 +770,26 @@ struct PiDevicesView: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
+                    if !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16)
+                    }
+                    if store.canManageDevices {
+                        pairingCard(colors)
+                    } else if store.authed {
+                        PiEmptyStateView(title: "Pairing unavailable", subtitle: "This server version does not support device pairing and revocation yet (requires protocol v4).")
+                            .padding(.horizontal, 16)
+                    }
                     if store.devices.isEmpty {
                         PiEmptyStateView(title: "No devices", subtitle: "Pair a computer with attach.sh to see it here.")
                             .padding(.horizontal, 16)
                     }
                     ForEach(store.devices) { device in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 10) {
-                                Image(systemName: deviceIcon(device.platform))
-                                    .font(.system(size: 17, weight: .medium))
-                                    .foregroundColor(colors.ink)
-                                    .frame(width: 26)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(device.name)
-                                        .font(.system(size: PiTokens.fontSizeBase, weight: .semibold))
-                                        .foregroundColor(colors.ink)
-                                    Text(deviceSubtitle(device))
-                                        .font(.system(size: PiTokens.fontSizeSm))
-                                        .foregroundColor(device.online ? colors.success : colors.muted)
-                                }
-                                Spacer()
-                                if device.id == store.selectedDeviceId {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundColor(colors.ink)
-                                }
-                            }
-                            if !device.projects.isEmpty {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Projects")
-                                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
-                                        .foregroundColor(colors.muted)
-                                    ForEach(device.projects, id: \.self) { path in
-                                        Text(path)
-                                            .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
-                                            .foregroundColor(colors.ink2)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .padding(.leading, 36)
-                            }
-                            if device.id != store.selectedDeviceId {
-                                Button("Select device") {
-                                    store.selectDevice(device.id)
-                                }
-                                .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
-                                .foregroundColor(colors.ink)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 36)
-                                .background(colors.surface)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
-                                .buttonStyle(.plain)
-                                .padding(.leading, 36)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(colors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
-                        .padding(.horizontal, 16)
+                        deviceCard(device, colors: colors)
+                            .padding(.horizontal, 16)
                     }
                 }
                 .padding(.top, 4)
@@ -830,6 +797,264 @@ struct PiDevicesView: View {
             }
         }
         .background(colors.canvas.ignoresSafeArea())
+        .sheet(item: $diagDevice) { device in
+            PiHostDiagSheet(device: device).environmentObject(store)
+        }
+        .alert(item: $revokeTarget) { device in
+            Alert(
+                title: Text("Revoke device?"),
+                message: Text("“\(device.name)” will be disconnected and must be paired again before it can reconnect."),
+                primaryButton: .destructive(Text("Revoke")) {
+                    store.revokeDevice(device.id) { ok, message in
+                        if ok {
+                            store.flash("Revoked “\(device.name)”")
+                        } else {
+                            error = message ?? "Revoke failed"
+                        }
+                    }
+                },
+                secondaryButton: .cancel()
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func pairingCard(_ colors: PiColorTokens) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Devices and pairing")
+                .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                .foregroundColor(colors.ink)
+            if !store.hasSavedAdminToken {
+                Text("An admin token is required to generate pairing codes or revoke devices")
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(colors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                SecureField("Admin token", text: $adminInput)
+                    .font(.system(size: PiTokens.fontSizeMd))
+                    .foregroundColor(colors.ink)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 42)
+                    .background(colors.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                Button {
+                    let trimmed = adminInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else {
+                        error = "Enter the admin token first"
+                        return
+                    }
+                    store.saveAdminToken(trimmed)
+                    adminInput = ""
+                    error = ""
+                } label: {
+                    Text("Save admin token")
+                        .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                        .foregroundColor(colors.canvas)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .background(colors.ink)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundColor(colors.success)
+                    Text("Admin token saved")
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.muted)
+                    Spacer()
+                    Button(pairing == nil ? "Generate pairing code" : "Regenerate") {
+                        generatePairCode()
+                    }
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                    .foregroundColor(colors.ink)
+                    .buttonStyle(.plain)
+                    .disabled(generating)
+                }
+                if generating {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Generating…")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                    }
+                }
+                if let pairing {
+                    TimelineView(.periodic(from: Date(), by: 1)) { context in
+                        let remain = pairing.expiresAt / 1000 - context.date.timeIntervalSince1970
+                        VStack(alignment: .leading, spacing: 8) {
+                            if remain > 0 {
+                                HStack {
+                                    Text(pairing.displayCode)
+                                        .font(.system(size: 28, weight: .bold, design: .monospaced))
+                                        .foregroundColor(colors.ink)
+                                        .textSelection(.enabled)
+                                    Spacer()
+                                    Button("Copy code") {
+                                        UIPasteboard.general.string = pairing.displayCode
+                                        store.flash("Pairing code copied")
+                                    }
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                                    .foregroundColor(colors.ink)
+                                    .buttonStyle(.plain)
+                                }
+                                Text("Expires in \(formatRemain(remain))")
+                                    .font(.system(size: PiTokens.fontSizeSm))
+                                    .foregroundColor(colors.muted)
+                                if !pairing.unixCommand.isEmpty {
+                                    pairingCommandRow(label: "macOS / Linux", command: pairing.unixCommand, colors: colors)
+                                }
+                                if !pairing.windowsCommand.isEmpty {
+                                    pairingCommandRow(label: "Windows", command: pairing.windowsCommand, colors: colors)
+                                }
+                                Text("Pairing codes are valid for 10 minutes and can only be used once. After pairing, restart pi as prompted.")
+                                    .font(.system(size: PiTokens.fontSizeXs))
+                                    .foregroundColor(colors.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text("Pairing code expired. Please generate a new one.")
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                                    .foregroundColor(colors.warning)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(colors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+
+    private func pairingCommandRow(label: String, command: String, colors: PiColorTokens) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                .foregroundColor(colors.muted)
+            HStack(spacing: 8) {
+                Text(command)
+                    .font(.system(size: PiTokens.fontSizeXs, design: .monospaced))
+                    .foregroundColor(colors.ink2)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Copy") {
+                    UIPasteboard.general.string = command
+                    store.flash("Command copied")
+                }
+                .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                .foregroundColor(colors.ink)
+                .buttonStyle(.plain)
+            }
+            .padding(8)
+            .background(colors.surface)
+            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+        }
+    }
+
+    private func deviceCard(_ device: BridgeDevice, colors: PiColorTokens) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: deviceIcon(device.platform))
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(colors.ink)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.name)
+                        .font(.system(size: PiTokens.fontSizeBase, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                    Text(deviceSubtitle(device))
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(device.online ? colors.success : colors.muted)
+                }
+                Spacer()
+                if device.id == store.selectedDeviceId {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                }
+            }
+            if !device.projects.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Projects")
+                        .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                        .foregroundColor(colors.muted)
+                    ForEach(device.projects, id: \.self) { path in
+                        Text(path)
+                            .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                            .foregroundColor(colors.ink2)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 36)
+            }
+            HStack(spacing: 10) {
+                if device.id != store.selectedDeviceId {
+                    Button("Select device") {
+                        store.selectDevice(device.id)
+                    }
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                    .foregroundColor(colors.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background(colors.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                    .buttonStyle(.plain)
+                }
+                if device.online {
+                    Button("Diagnostics") {
+                        diagDevice = device
+                    }
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                    .foregroundColor(colors.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background(colors.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                    .buttonStyle(.plain)
+                }
+                if store.canManageDevices && store.hasSavedAdminToken {
+                    Button("Revoke") {
+                        revokeTarget = device
+                    }
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                    .foregroundColor(colors.danger)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background(colors.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.leading, 36)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(colors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+    }
+
+    private func generatePairCode() {
+        guard !generating else { return }
+        generating = true
+        error = ""
+        store.createPairCode(replacePairRef: pairing?.pairRef ?? "") { output, message in
+            generating = false
+            if let output {
+                pairing = output
+            } else {
+                error = message ?? "Could not generate pairing code"
+            }
+        }
+    }
+
+    private func formatRemain(_ seconds: Double) -> String {
+        let total = max(0, Int(ceil(seconds)))
+        return "\(total / 60):\(String(format: "%02d", total % 60))"
     }
 
     private func deviceIcon(_ platform: String) -> String {
@@ -1386,6 +1611,9 @@ struct PiSessionMenuView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var showInfo = false
+    @State private var showExport = false
+    @State private var showTree = false
+    @State private var showScheduled = false
     @State private var renameText = ""
     @State private var showRename = false
     @State private var showCloneConfirm = false
@@ -1453,6 +1681,15 @@ struct PiSessionMenuView: View {
                                 showFork = false
                                 compactError = ""
                             }
+                        }
+                        menuButton("Export…", icon: "square.and.arrow.up", enabled: roomReady, disabledReason: !roomReady ? "Local pi isn't running" : nil) {
+                            showExport = true
+                        }
+                        menuButton("Session tree…", icon: "list.bullet.indent", enabled: roomReady, disabledReason: !roomReady ? "Local pi isn't running" : nil) {
+                            showTree = true
+                        }
+                        menuButton("Scheduled messages…", icon: "clock", enabled: !store.roomId.isEmpty) {
+                            showScheduled = true
                         }
                         menuButton("Copy session ID", icon: "number", enabled: !store.roomId.isEmpty) {
                             UIPasteboard.general.string = store.roomId
@@ -1577,6 +1814,15 @@ struct PiSessionMenuView: View {
         .background(colors.canvas.ignoresSafeArea())
         .sheet(isPresented: $showInfo) {
             PiSessionInfoView().environmentObject(store)
+        }
+        .sheet(isPresented: $showExport) {
+            PiExportSheet(sessionId: store.roomId, deviceId: store.currentDeviceId, title: store.currentTitle, isCurrent: true).environmentObject(store)
+        }
+        .sheet(isPresented: $showTree) {
+            PiTreeSheet().environmentObject(store)
+        }
+        .sheet(isPresented: $showScheduled) {
+            PiScheduledView().environmentObject(store)
         }
         .alert("Rename session", isPresented: $showRename) {
             TextField("Session name", text: $renameText)
@@ -1759,5 +2005,1036 @@ struct PiModelPickerView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Queue
+
+struct PiQueueSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var editingId: String?
+    @State private var editText = ""
+    @State private var editBaseHash: String?
+    @State private var editLoading = false
+    @State private var editSaving = false
+    @State private var editError = ""
+    @State private var rowError = ""
+    @State private var unknownRetry: BridgeOutboxItem?
+    @State private var showCreateSchedule = false
+
+    private var activeSchedules: [BridgeSchedule] {
+        store.schedules.filter { $0.roomId == store.roomId }
+    }
+
+    private var canCreateSchedule: Bool {
+        store.authed && !store.roomId.isEmpty && store.roomCryptoStatus.isEmpty && store.serverCaps.contains("room.schedule")
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Queue", trailingTitle: "Done") { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !rowError.isEmpty {
+                        Text(rowError)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.danger)
+                            .padding(.horizontal, 16)
+                    }
+                    if !store.queue.summary.isEmpty {
+                        Text(store.queue.summary)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                            .padding(.horizontal, 16)
+                    }
+
+                    if !store.queue.outbox.isEmpty {
+                        sectionTitle(store.queue.outboxTitle, colors: colors)
+                        VStack(spacing: 10) {
+                            ForEach(store.queue.outbox) { item in
+                                outboxRow(item, colors: colors)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
+                    if !store.queue.remote.isEmpty {
+                        sectionTitle("Sent from web", colors: colors)
+                        VStack(spacing: 10) {
+                            ForEach(store.queue.remote) { item in
+                                remoteRow(item, colors: colors)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
+                    if !store.queue.host.isEmpty {
+                        sectionTitle("Queued in terminal · Read-only", colors: colors)
+                        VStack(spacing: 10) {
+                            ForEach(Array(store.queue.host.enumerated()), id: \.offset) { _, item in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.text)
+                                        .font(.system(size: PiTokens.fontSizeBase))
+                                        .foregroundColor(colors.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text(item.segment == "steer" ? "Insert into current turn" : "Send after the turn ends")
+                                        .font(.system(size: PiTokens.fontSizeSm))
+                                        .foregroundColor(colors.muted)
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(colors.surfaceMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
+                    if !store.roomId.isEmpty && !store.roomCryptoStatus.isEmpty {
+                        Text("Plaintext scheduled messages are not supported in encrypted sessions")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                            .padding(.horizontal, 16)
+                    }
+
+                    if !activeSchedules.isEmpty || canCreateSchedule {
+                        HStack {
+                            sectionTitle("Scheduled", colors: colors)
+                            Spacer()
+                            if canCreateSchedule {
+                                Button("New") { showCreateSchedule = true }
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                                    .foregroundColor(colors.ink)
+                                    .padding(.trailing, 16)
+                            }
+                        }
+                        if activeSchedules.isEmpty {
+                            Text("No scheduled messages for this session.")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                                .padding(.horizontal, 16)
+                        } else {
+                            VStack(spacing: 10) {
+                                ForEach(activeSchedules) { entry in
+                                    HStack(alignment: .top, spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(entry.displayText)
+                                                .font(.system(size: PiTokens.fontSizeBase))
+                                                .foregroundColor(colors.ink)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                            Text(entry.status)
+                                                .font(.system(size: PiTokens.fontSizeSm))
+                                                .foregroundColor(entry.state == "failed" ? colors.danger : colors.muted)
+                                        }
+                                        Spacer()
+                                        if entry.cancelable {
+                                            Button(entry.cancelLabel) {
+                                                store.cancelSchedule(entry.id) { ok, message in
+                                                    if !ok { rowError = message ?? "Failed to cancel scheduled message" }
+                                                }
+                                            }
+                                            .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                                            .foregroundColor(colors.muted)
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(colors.surfaceMuted)
+                                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                    }
+
+                    if store.queue.remote.isEmpty && store.queue.outbox.isEmpty && store.queue.host.isEmpty && activeSchedules.isEmpty {
+                        PiEmptyStateView(title: "Nothing queued", subtitle: "Messages sent while Pi is busy or offline appear here. You can edit or cancel pending messages.")
+                            .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+        }
+        .background(colors.canvas.ignoresSafeArea())
+        .onAppear { store.refreshQueue() }
+        .sheet(isPresented: $showCreateSchedule) {
+            PiScheduleCreateView().environmentObject(store)
+        }
+        .alert(item: $unknownRetry) { item in
+            Alert(
+                title: Text("Retry this message?"),
+                message: Text("Its previous attempt may already have reached Pi. Retrying can send it twice."),
+                primaryButton: .default(Text("Retry anyway")) {
+                    retryOutbox(item, reviewed: true)
+                },
+                secondaryButton: .cancel()
+            )
+        }
+    }
+
+    private func sectionTitle(_ text: String, colors: PiColorTokens) -> some View {
+        Text(text)
+            .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+            .foregroundColor(colors.muted)
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+    }
+
+    private func outboxRow(_ item: BridgeOutboxItem, colors: PiColorTokens) -> some View {
+        let replaying = item.status == "replaying" || item.status == "awaiting"
+        let subtitle: String = {
+            if item.status == "failed" {
+                return item.error.isEmpty ? "Send failed" : "Send failed · \(item.error)"
+            }
+            if item.status == "replaying" { return "Sending…" }
+            if item.status == "awaiting" {
+                if let handed = item.handedAt {
+                    return "Device received it \(piRelativeTime(handed)) · Waiting for Pi"
+                }
+                return "Delivered to device · Waiting for pi to process"
+            }
+            if let at = item.at { return "\(piRelativeTime(at)) · Will send in order when connected" }
+            return "Will send in order when connected"
+        }()
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(item.text)
+                .font(.system(size: PiTokens.fontSizeBase))
+                .foregroundColor(colors.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(subtitle)
+                .font(.system(size: PiTokens.fontSizeSm))
+                .foregroundColor(item.status == "failed" ? colors.danger : colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 16) {
+                Spacer()
+                if item.status == "failed" {
+                    Button("Retry") {
+                        if item.unknown {
+                            unknownRetry = item
+                        } else {
+                            retryOutbox(item, reviewed: false)
+                        }
+                    }
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                    .foregroundColor(colors.ink)
+                    .buttonStyle(.plain)
+                }
+                Button("Cancel") {
+                    store.outboxCancel(item) { ok, message in
+                        if !ok { rowError = message ?? "Could not cancel the pending message" }
+                    }
+                }
+                .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                .foregroundColor(replaying ? colors.muted : colors.ink)
+                .buttonStyle(.plain)
+                .disabled(replaying)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(colors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func remoteRow(_ item: BridgeQueueItem, colors: PiColorTokens) -> some View {
+        if item.status == "injected" {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.text)
+                    .font(.system(size: PiTokens.fontSizeBase))
+                    .foregroundColor(colors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Inserted")
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(colors.muted)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(colors.surfaceMuted)
+            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        } else if editingId == item.id {
+            VStack(alignment: .leading, spacing: 8) {
+                if editLoading {
+                    Text("Fetching full text…")
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.muted)
+                } else {
+                    TextEditor(text: $editText)
+                        .font(.system(size: PiTokens.fontSizeBase))
+                        .foregroundColor(colors.ink)
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .frame(minHeight: 100)
+                        .background(colors.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                        .disabled(editSaving)
+                }
+                if !editError.isEmpty {
+                    Text(editError)
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    Button("Cancel") {
+                        editingId = nil
+                        editError = ""
+                    }
+                    .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                    .foregroundColor(colors.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 38)
+                    .background(colors.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                    .buttonStyle(.plain)
+                    .disabled(editSaving)
+                    Button {
+                        saveEdit(item)
+                    } label: {
+                        Text(editSaving ? "Saving…" : "Save")
+                            .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                            .foregroundColor(colors.canvas)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 38)
+                            .background(colors.ink)
+                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(editSaving || editLoading || editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(colors.surfaceMuted)
+            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        } else {
+            let meta: String = {
+                var parts: [String] = [item.segmentLabel, item.sourceLabel]
+                if item.at > 0 { parts.append(piRelativeTime(item.at)) }
+                return parts.joined(separator: " · ")
+            }()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.text)
+                    .font(.system(size: PiTokens.fontSizeBase))
+                    .foregroundColor(colors.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(item.status == "failed" ? (item.error.isEmpty ? "Send failed" : "Send failed · \(item.error)") : meta)
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(item.status == "failed" ? colors.danger : colors.muted)
+                if item.status == "pending" {
+                    HStack(spacing: 14) {
+                        Spacer()
+                        Button("Send now") {
+                            store.queueSendNow(item) { ok, message in
+                                if !ok { rowError = message ?? "Could not send the queued message now" }
+                            }
+                        }
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .buttonStyle(.plain)
+                        Button("Edit") { beginEdit(item) }
+                            .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                            .foregroundColor(colors.ink)
+                            .buttonStyle(.plain)
+                        Button("Cancel") {
+                            store.queueCancel(item.id) { ok, message in
+                                if !ok { rowError = message ?? "Could not cancel the queued message" }
+                            }
+                        }
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                        .foregroundColor(colors.ink)
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(colors.surfaceMuted)
+            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        }
+    }
+
+    private func beginEdit(_ item: BridgeQueueItem) {
+        editError = ""
+        editSaving = false
+        if item.truncated {
+            editingId = item.id
+            editLoading = true
+            editText = ""
+            editBaseHash = item.textHash
+            store.fetchQueueFullText(item.id) { text, hash, message in
+                editLoading = false
+                if let text {
+                    editText = text
+                    if let hash { editBaseHash = hash }
+                } else {
+                    editingId = nil
+                    rowError = message ?? "Failed to fetch the full text"
+                }
+            }
+        } else {
+            editingId = item.id
+            editLoading = false
+            editText = item.text
+            editBaseHash = item.textHash
+        }
+    }
+
+    private func saveEdit(_ item: BridgeQueueItem) {
+        guard !editSaving, !editLoading else { return }
+        let trimmed = editText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            editError = "Queued message cannot be empty"
+            return
+        }
+        editSaving = true
+        editError = ""
+        store.queueEdit(item.id, text: trimmed, baseHash: editBaseHash) { ok, message in
+            editSaving = false
+            if ok {
+                editingId = nil
+                editError = ""
+            } else {
+                editError = message ?? "Could not save the queued message"
+            }
+        }
+    }
+
+    private func retryOutbox(_ item: BridgeOutboxItem, reviewed: Bool) {
+        store.outboxRetry(item, reviewed: reviewed) { ok, message in
+            if !ok { rowError = message ?? "Retry failed" }
+        }
+    }
+}
+
+// MARK: - Tasks & subagents
+
+struct PiTasksSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var doneCount: Int {
+        store.taskProgress?.completed ?? store.tasks.filter { $0.status == "completed" }.count
+    }
+
+    private var totalCount: Int {
+        store.taskProgress?.total ?? store.tasks.count
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Tasks", trailingTitle: "Done") { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !store.tasks.isEmpty {
+                        Text("\(doneCount)/\(totalCount) complete")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                            .padding(.horizontal, 16)
+                        if let progress = store.taskProgress, progress.total > store.tasks.count {
+                            Text("Showing \(store.tasks.count) of \(progress.total) tasks")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                                .padding(.horizontal, 16)
+                        }
+                        VStack(spacing: 0) {
+                            ForEach(store.tasks) { task in
+                                HStack(alignment: .top, spacing: 10) {
+                                    taskIcon(task.status, colors: colors)
+                                        .frame(width: 18, height: 20)
+                                    Text(task.status == "in_progress" && !task.activeForm.isEmpty ? task.activeForm : task.content)
+                                        .font(.system(size: PiTokens.fontSizeBase, weight: task.status == "in_progress" ? .semibold : .regular))
+                                        .foregroundColor(task.status == "completed" ? colors.muted : colors.ink)
+                                        .strikethrough(task.status == "completed", color: colors.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(task.status == "completed" ? "Done" : (task.status == "in_progress" ? "In progress" : "To do"))
+                                        .font(.system(size: PiTokens.fontSizeSm))
+                                        .foregroundColor(colors.muted)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                            }
+                        }
+                        .background(colors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                        .padding(.horizontal, 16)
+                    } else if store.taskListUnavailable {
+                        PiEmptyStateView(title: "Tasks unavailable", subtitle: "This session does not currently expose its task list.")
+                            .padding(.horizontal, 16)
+                    }
+
+                    if !store.subagents.isEmpty {
+                        Text("Subagents")
+                            .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                            .foregroundColor(colors.muted)
+                            .padding(.horizontal, 16)
+                        VStack(spacing: 10) {
+                            ForEach(store.subagents) { agent in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(agent.name)
+                                            .font(.system(size: PiTokens.fontSizeBase, weight: .semibold))
+                                            .foregroundColor(colors.ink)
+                                        Spacer()
+                                        Text(agent.status == "queued" ? "Queued" : "Running")
+                                            .font(.system(size: PiTokens.fontSizeSm))
+                                            .foregroundColor(colors.muted)
+                                    }
+                                    if !agent.task.isEmpty {
+                                        Text(agent.task)
+                                            .font(.system(size: PiTokens.fontSizeSm))
+                                            .foregroundColor(colors.ink2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    if !agent.currentActivity.isEmpty {
+                                        Text(agent.currentActivity)
+                                            .font(.system(size: PiTokens.fontSizeSm))
+                                            .foregroundColor(colors.muted)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(colors.surfaceMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
+                    if store.tasks.isEmpty && store.subagents.isEmpty && !store.taskListUnavailable {
+                        PiEmptyStateView(title: "No active tasks", subtitle: "Task lists and subagent activity appear here while Pi is working.")
+                            .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+        }
+        .background(colors.canvas.ignoresSafeArea())
+    }
+
+    @ViewBuilder
+    private func taskIcon(_ status: String, colors: PiColorTokens) -> some View {
+        if status == "completed" {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(colors.muted)
+        } else if status == "in_progress" {
+            ProgressView().controlSize(.mini).tint(colors.muted)
+        } else {
+            Circle()
+                .stroke(colors.muted, lineWidth: 1.5)
+                .frame(width: 13, height: 13)
+        }
+    }
+}
+
+// MARK: - Export
+
+struct PiExportSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    let sessionId: String
+    let deviceId: String
+    let title: String
+    let isCurrent: Bool
+    @State private var format = "text"
+    @State private var result: ExportSessionResult?
+    @State private var loading = false
+    @State private var error = ""
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Export session", trailingTitle: "Done") { dismiss() }
+            VStack(alignment: .leading, spacing: 12) {
+                if !title.isEmpty {
+                    Text(title)
+                        .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .lineLimit(2)
+                        .padding(.horizontal, 16)
+                }
+                if !isCurrent {
+                    Picker("Format", selection: $format) {
+                        Text("Text").tag("text")
+                        Text("JSONL").tag("jsonl")
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .onChange(of: format) { _ in load() }
+                }
+                if loading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading export…")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                    }
+                    .padding(.horizontal, 16)
+                } else if !error.isEmpty {
+                    Text(error)
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                } else if let result {
+                    if result.truncated {
+                        Text("Export was truncated because it exceeds the per-request size limit.")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.warning)
+                            .padding(.horizontal, 16)
+                    }
+                    ScrollView {
+                        Text(result.text)
+                            .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                            .foregroundColor(colors.ink)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .background(colors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                    .padding(.horizontal, 16)
+                    HStack {
+                        if let bytes = result.bytes {
+                            Text("\(bytes) bytes")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                        } else if let chars = result.chars {
+                            Text("\(chars) characters")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                        }
+                        Spacer()
+                        Button("Copy") {
+                            UIPasteboard.general.string = result.text
+                            store.flash("Copied")
+                        }
+                        .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
+        }
+        .background(colors.canvas.ignoresSafeArea())
+        .onAppear { load() }
+    }
+
+    private func load() {
+        loading = true
+        error = ""
+        store.exportSession(sessionId: sessionId, deviceId: deviceId, format: format) { output, message in
+            loading = false
+            if let output {
+                result = output
+            } else {
+                result = nil
+                error = message ?? "Export failed"
+            }
+        }
+    }
+}
+
+// MARK: - Session tree
+
+struct PiTreeSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var filter = "default"
+    @State private var query = ""
+    @State private var nodes: [TreeFlatNode] = []
+    @State private var total = 0
+    @State private var loading = false
+    @State private var error = ""
+    @State private var summarize = false
+    @State private var pendingId: String?
+    @State private var searchToken = 0
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Session tree", trailingTitle: "Close") { dismiss() }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(colors.muted)
+                    TextField("Search nodes", text: $query)
+                        .font(.system(size: PiTokens.fontSizeMd))
+                        .foregroundColor(colors.ink)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .onSubmit { load() }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            load()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(colors.muted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 42)
+                .background(colors.surfaceMuted)
+                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                .padding(.horizontal, 16)
+
+                HStack(spacing: 10) {
+                    Picker("Filter", selection: $filter) {
+                        Text("Default").tag("default")
+                        Text("No tools").tag("no-tools")
+                        Text("User only").tag("user-only")
+                        Text("Bookmarks").tag("labeled-only")
+                        Text("All").tag("all")
+                    }
+                    .pickerStyle(.menu)
+                    .onChange(of: filter) { _ in load() }
+                    Spacer()
+                    Toggle("Summarize", isOn: $summarize)
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .fixedSize()
+                }
+                .padding(.horizontal, 16)
+
+                if loading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading session tree…")
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                    }
+                    .padding(.horizontal, 16)
+                } else if !error.isEmpty {
+                    Text(error)
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                    Button("Retry") { load() }
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .padding(.horizontal, 16)
+                        .buttonStyle(.plain)
+                } else if nodes.isEmpty {
+                    PiEmptyStateView(title: "No nodes to show", subtitle: filter == "default" || query.isEmpty ? "This session has no tree entries." : "Try another filter or search term.")
+                        .padding(.horizontal, 16)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(nodes) { node in
+                                Button {
+                                    jump(node)
+                                } label: {
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Image(systemName: node.current ? "largecircle.fill.circle" : (node.bookmarked ? "bookmark.fill" : "circle"))
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundColor(node.current ? colors.ink : colors.muted)
+                                            .padding(.top, 2)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(node.label)
+                                                .font(.system(size: PiTokens.fontSizeSm, weight: node.current ? .semibold : .regular))
+                                                .foregroundColor(colors.ink)
+                                                .lineLimit(3)
+                                                .multilineTextAlignment(.leading)
+                                            if !node.entryType.isEmpty {
+                                                Text(node.entryType + (node.role.isEmpty ? "" : " · \(node.role)"))
+                                                    .font(.system(size: PiTokens.fontSizeXs))
+                                                    .foregroundColor(colors.muted)
+                                            }
+                                        }
+                                        Spacer()
+                                        if pendingId == node.id {
+                                            ProgressView().controlSize(.mini)
+                                        }
+                                    }
+                                    .padding(.leading, CGFloat(min(node.depth, 12)) * 14 + 12)
+                                    .padding(.trailing, 14)
+                                    .padding(.vertical, 9)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(pendingId != nil)
+                                if node.id != nodes.last?.id {
+                                    Rectangle().fill(colors.strokeSoft).frame(height: 0.5).padding(.leading, CGFloat(min(node.depth, 12)) * 14 + 34)
+                                }
+                            }
+                        }
+                        .background(colors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 28)
+                    }
+                    Text(total > nodes.count ? "Showing \(nodes.count) of \(total) nodes" : "\(nodes.count) nodes")
+                        .font(.system(size: PiTokens.fontSizeXs))
+                        .foregroundColor(colors.muted)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .background(colors.canvas.ignoresSafeArea())
+        .onAppear { load() }
+        .onChange(of: query) { _ in scheduleLoad() }
+    }
+
+    private func scheduleLoad() {
+        searchToken += 1
+        let token = searchToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            if token == searchToken { load() }
+        }
+    }
+
+    private func load() {
+        loading = true
+        error = ""
+        store.loadTree(filter: filter, query: query) { loaded, count, message in
+            loading = false
+            if let message {
+                error = message
+            } else {
+                nodes = loaded
+                total = count
+            }
+        }
+    }
+
+    private func jump(_ node: TreeFlatNode) {
+        guard pendingId == nil else { return }
+        pendingId = node.id
+        error = ""
+        store.navigateTree(node.id, summarize: summarize) { ok, message in
+            pendingId = nil
+            if ok {
+                dismiss()
+            } else {
+                error = message ?? "Jump failed"
+            }
+        }
+    }
+}
+
+// MARK: - Host diagnostics
+
+struct PiHostDiagSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    let device: BridgeDevice
+    @State private var result: HostDiagResult?
+    @State private var loading = false
+    @State private var error = ""
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Diagnostics", trailingTitle: "Done") { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(device.name)
+                        .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .padding(.horizontal, 16)
+                    if loading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Reading diagnostics…")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                        }
+                        .padding(.horizontal, 16)
+                    } else if !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16)
+                        Button("Retry") { load() }
+                            .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                            .foregroundColor(colors.ink)
+                            .padding(.horizontal, 16)
+                            .buttonStyle(.plain)
+                    } else if let result {
+                        if !result.available {
+                            PiEmptyStateView(title: "No diagnostics available", subtitle: result.message)
+                                .padding(.horizontal, 16)
+                        } else if let diag = result.diag {
+                            group(title: "Versions", rows: [
+                                ("Pi", diag.piVersion.isEmpty ? "Not provided" : diag.piVersion),
+                                ("Node", diag.nodeVersion.isEmpty ? "Not provided" : diag.nodeVersion),
+                                ("Extension", diag.extensionVersion.isEmpty ? "Not provided" : diag.extensionVersion),
+                                ("Platform", diag.platform.isEmpty ? "Not provided" : [diag.platform, diag.arch].filter { !$0.isEmpty }.joined(separator: " · "))
+                            ], colors: colors)
+                            group(title: "Attach", rows: attachRows(diag), colors: colors)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Recent errors (\(diag.recentErrors.count))")
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                                    .foregroundColor(colors.muted)
+                                if diag.recentErrors.isEmpty {
+                                    Text("None")
+                                        .font(.system(size: PiTokens.fontSizeSm))
+                                        .foregroundColor(colors.muted)
+                                } else {
+                                    ForEach(diag.recentErrors) { issue in
+                                        Text(diagErrorLine(issue))
+                                            .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                                            .foregroundColor(colors.ink2)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(colors.surfaceMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            .padding(.horizontal, 16)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Log tail")
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                                    .foregroundColor(colors.muted)
+                                Text(diag.logTail.isEmpty ? "(empty)" : diag.logTail)
+                                    .font(.system(size: PiTokens.fontSizeXs, design: .monospaced))
+                                    .foregroundColor(colors.ink2)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(colors.surfaceMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                            .padding(.horizontal, 16)
+                            Button("Copy diagnostics") {
+                                UIPasteboard.general.string = diagnosticSummary(diag)
+                                store.flash("Copied")
+                            }
+                            .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                            .foregroundColor(colors.ink)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .background(colors.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 16)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+                .padding(.bottom, 28)
+            }
+        }
+        .background(colors.canvas.ignoresSafeArea())
+        .onAppear { load() }
+    }
+
+    private func load() {
+        loading = true
+        error = ""
+        store.loadHostDiag(deviceId: device.id) { output, message in
+            loading = false
+            if let output {
+                result = output
+            } else {
+                result = nil
+                error = message ?? "Failed to read diagnostics"
+            }
+        }
+    }
+
+    private func group(title: String, rows: [(String, String)], colors: PiColorTokens) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                .foregroundColor(colors.muted)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: 10) {
+                    Text(row.0)
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.muted)
+                        .frame(width: 86, alignment: .leading)
+                    Text(row.1)
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                        .foregroundColor(colors.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(colors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+
+    private func attachRows(_ diag: HostDiagModel) -> [(String, String)] {
+        var rows: [(String, String)] = []
+        rows.append(("Status", diag.attachActive == true ? "Connected" : (diag.attachActive == false ? "Not connected" : "Unknown")))
+        if let expires = diag.attachExpiresAt {
+            rows.append(("Expires", piFormatDateTime(expires)))
+        }
+        rows.append(("Device ID", diag.attachDeviceId.isEmpty ? "Not provided" : diag.attachDeviceId))
+        if diag.tapState.isEmpty {
+            rows.append(("Popup capture", "Not provided"))
+        } else {
+            let label = diag.tapState == "ok" ? "Normal (popup content visible)" : (diag.tapState == "failed" ? "Expired (falling back to waiting for signal)" : (diag.tapState == "off" ? "Not enabled" : diag.tapState))
+            var extra: [String] = []
+            if let captures = diag.tapCaptures { extra.append("Captured \(captures)") }
+            if let open = diag.tapOpen { extra.append("Open \(open)") }
+            rows.append(("Popup capture", label + (extra.isEmpty ? "" : " · " + extra.joined(separator: " · "))))
+        }
+        return rows
+    }
+
+    private func diagErrorLine(_ issue: HostDiagIssue) -> String {
+        var parts: [String] = []
+        if let at = issue.at { parts.append(piFormatDateTime(at)) }
+        if !issue.code.isEmpty { parts.append("[\(issue.code)]") }
+        parts.append(issue.message)
+        return parts.joined(separator: " ")
+    }
+
+    private func diagnosticSummary(_ diag: HostDiagModel) -> String {
+        var lines: [String] = ["Pi-Remote host diagnostics", ""]
+        lines.append("Pi: \(diag.piVersion.isEmpty ? "Not provided" : diag.piVersion)")
+        lines.append("Node: \(diag.nodeVersion.isEmpty ? "Not provided" : diag.nodeVersion)")
+        lines.append("Platform: \(diag.platform.isEmpty ? "Not provided" : diag.platform)\(diag.arch.isEmpty ? "" : " · \(diag.arch)")")
+        lines.append("Extension: \(diag.extensionVersion.isEmpty ? "Not provided" : diag.extensionVersion)")
+        lines.append("")
+        lines.append("Attach: \(diag.attachActive == true ? "Connected" : (diag.attachActive == false ? "Not connected" : "Unknown"))")
+        lines.append("")
+        lines.append("Recent errors (\(diag.recentErrors.count)):")
+        if diag.recentErrors.isEmpty {
+            lines.append("- None")
+        } else {
+            for issue in diag.recentErrors { lines.append("- \(diagErrorLine(issue))") }
+        }
+        lines.append("")
+        lines.append("Log tail:")
+        lines.append(diag.logTail.isEmpty ? "(empty)" : diag.logTail)
+        lines.append("Names, IDs, paths, logs and message text are omitted.")
+        return lines.joined(separator: "\n")
     }
 }

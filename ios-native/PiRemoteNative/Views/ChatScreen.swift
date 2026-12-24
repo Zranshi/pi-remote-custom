@@ -58,6 +58,10 @@ struct RootView: View {
                         withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
                         showNewChat = true
                     },
+                    onOpenSessionMenu: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
+                        showSessionMenu = true
+                    },
                     onSettings: {
                         withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
                         showSettings = true
@@ -1654,6 +1658,8 @@ struct ComposerView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var showModelPicker = false
+    @State private var showQueue = false
+    @State private var showTasks = false
     @State private var attaching = false
 
     private var hasText: Bool {
@@ -1662,6 +1668,20 @@ struct ComposerView: View {
 
     private var hasContent: Bool {
         hasText || store.pendingImageCount > 0
+    }
+
+    private var hasRunningTasks: Bool {
+        store.tasks.contains { $0.status == "in_progress" }
+    }
+
+    private var taskPillLabel: String {
+        let done = store.taskProgress?.completed ?? store.tasks.filter { $0.status == "completed" }.count
+        let total = store.taskProgress?.total ?? store.tasks.count
+        return "Tasks \(done)/\(total)"
+    }
+
+    private var subagentPillLabel: String {
+        store.subagents.count > 1 ? "Subagents \(store.subagents.count)" : "Subagent 1"
     }
 
     private var modelLabel: String {
@@ -1674,6 +1694,29 @@ struct ComposerView: View {
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
         VStack(spacing: 6) {
+            if !store.queue.summary.isEmpty || hasRunningTasks || !store.subagents.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if !store.queue.summary.isEmpty {
+                            trayPill(label: store.queue.summary, icon: "list.bullet", colors: colors) {
+                                showQueue = true
+                            }
+                        }
+                        if hasRunningTasks {
+                            trayPill(label: taskPillLabel, icon: "checklist", colors: colors) {
+                                showTasks = true
+                            }
+                        }
+                        if !store.subagents.isEmpty {
+                            trayPill(label: subagentPillLabel, icon: "person.2", colors: colors) {
+                                showTasks = true
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+                .padding(.top, 2)
+            }
             if !store.pendingImagePreviews.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1795,6 +1838,9 @@ struct ComposerView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
+        .onChange(of: store.draft) { _ in
+            store.syncDraftToEngine()
+        }
         .onChange(of: selectedPhoto) { item in
             guard let item else { return }
             attaching = true
@@ -1812,8 +1858,33 @@ struct ComposerView: View {
             }
         }
         .sheet(isPresented: $showModelPicker) {
-            PiModelPickerView().environmentObject(store)
+            PiModelPickerView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
         }
+        .sheet(isPresented: $showQueue) {
+            PiQueueSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showTasks) {
+            PiTasksSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+    }
+
+    private func trayPill(label: String, icon: String, colors: PiColorTokens, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                Text(label)
+                    .font(.system(size: PiTokens.fontSizeXs, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(colors.ink2)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(colors.surface)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(colors.strokeSoft, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
     }
 
     private static func preparedJPEG(_ data: Data) -> Data? {

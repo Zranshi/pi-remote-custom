@@ -94,6 +94,10 @@ final class RelayEngineController: NSObject, WKScriptMessageHandler, WKNavigatio
         command(["type": "send", "text": text])
     }
 
+    func setDraft(_ text: String) {
+        command(["type": "setDraft", "text": text])
+    }
+
     func abort() {
         command(["type": "abort"])
     }

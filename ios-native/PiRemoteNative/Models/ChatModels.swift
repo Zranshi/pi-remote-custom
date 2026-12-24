@@ -233,6 +233,12 @@ struct BridgePayload: Codable {
     let pendingImageCount: Int
     let sendMode: String
     let serverCaps: [String]
+    let draft: String
+    let queue: BridgeQueue
+    let tasks: [BridgeTaskItem]
+    let taskProgress: BridgeTaskProgress?
+    let taskListUnavailable: Bool
+    let subagents: [BridgeSubagent]
     let turns: [BridgeTurn]
     let dialogs: [BridgeDialog]
     let activeDialogId: String
@@ -390,6 +396,72 @@ struct BridgeUsage: Codable, Equatable {
     )
 }
 
+struct BridgeQueueItem: Codable, Identifiable, Equatable {
+    let id: String
+    let source: String
+    let sourceLabel: String
+    let segment: String
+    let segmentLabel: String
+    let text: String
+    let status: String
+    let statusLabel: String
+    let at: Double
+    let cid: String
+    let truncated: Bool
+    let textHash: String
+    let error: String
+}
+
+struct BridgeOutboxItem: Codable, Identifiable, Equatable {
+    let cid: String
+    let text: String
+    let status: String
+    let at: Double?
+    let handedAt: Double?
+    let error: String
+    let unknown: Bool
+
+    var id: String { cid }
+}
+
+struct BridgeHostQueueItem: Codable, Equatable {
+    let segment: String
+    let text: String
+}
+
+struct BridgeQueue: Codable, Equatable {
+    let remote: [BridgeQueueItem]
+    let outbox: [BridgeOutboxItem]
+    let outboxTitle: String
+    let host: [BridgeHostQueueItem]
+    let summary: String
+    let count: Int
+    let reconnecting: Bool
+
+    static let empty = BridgeQueue(remote: [], outbox: [], outboxTitle: "Pending on this page", host: [], summary: "", count: 0, reconnecting: false)
+}
+
+struct BridgeTaskItem: Codable, Identifiable, Equatable {
+    let id: String
+    let content: String
+    let status: String
+    let activeForm: String
+}
+
+struct BridgeTaskProgress: Codable, Equatable {
+    let total: Int
+    let completed: Int
+}
+
+struct BridgeSubagent: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let task: String
+    let status: String
+    let startedAt: Double?
+    let currentActivity: String
+}
+
 struct BridgeModelMeta: Codable, Equatable {
     let provider: String
     let modelId: String
@@ -539,6 +611,61 @@ struct UsageSnapshotSummary: Equatable {
     let truncated: Bool
     let scannedFiles: Int
     let totalFiles: Int
+}
+
+struct HostDiagIssue: Identifiable, Equatable {
+    let id: String
+    let code: String
+    let message: String
+    let at: Double?
+}
+
+struct HostDiagModel: Equatable {
+    let piVersion: String
+    let nodeVersion: String
+    let platform: String
+    let arch: String
+    let extensionVersion: String
+    let attachActive: Bool?
+    let attachExpiresAt: Double?
+    let attachDeviceId: String
+    let tapState: String
+    let tapCaptures: Int?
+    let tapOpen: Int?
+    let recentErrors: [HostDiagIssue]
+    let logTail: String
+}
+
+struct HostDiagResult: Equatable {
+    let available: Bool
+    let message: String
+    let diag: HostDiagModel?
+}
+
+struct TreeFlatNode: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let depth: Int
+    let current: Bool
+    let entryType: String
+    let role: String
+    let bookmarked: Bool
+}
+
+struct ExportSessionResult: Equatable {
+    let text: String
+    let truncated: Bool
+    let chars: Int?
+    let bytes: Int?
+}
+
+struct PairCodeResult: Equatable {
+    let code: String
+    let displayCode: String
+    let expiresAt: Double
+    let pairRef: String
+    let unixCommand: String
+    let windowsCommand: String
 }
 
 struct ChatDialog: Identifiable, Equatable {
@@ -736,8 +863,16 @@ final class RelayChatStore: ObservableObject {
     @Published var serverCaps: [String] = []
     @Published var toastMessage: String?
     @Published var theme: PiAppTheme = .system
+    @Published var queue: BridgeQueue = .empty
+    @Published var tasks: [BridgeTaskItem] = []
+    @Published var taskProgress: BridgeTaskProgress?
+    @Published var taskListUnavailable: Bool = false
+    @Published var subagents: [BridgeSubagent] = []
 
     private var toastToken: Int = 0
+    private var draftOwnerRoomId: String = ""
+    private var lastDraftFromEngine: String = ""
+    private var draftSyncWork: DispatchWorkItem?
     private var savedToken: String = ""
     private var savedAdminToken: String = ""
     private var identitySetupAttempted: Bool = false
@@ -835,6 +970,8 @@ final class RelayChatStore: ObservableObject {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || pendingImageCount > 0, !isStreaming else { return }
         draft = ""
+        lastDraftFromEngine = ""
+        draftSyncWork?.cancel()
         engine?.send(text)
     }
 
@@ -853,6 +990,18 @@ final class RelayChatStore: ObservableObject {
         guard !quoted.isEmpty else { return }
         let existing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = existing.isEmpty ? "\(quoted)\n\n" : "\(existing)\n\n\(quoted)\n\n"
+    }
+
+    func syncDraftToEngine() {
+        guard draft != lastDraftFromEngine else { return }
+        let value = draft
+        lastDraftFromEngine = value
+        draftSyncWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.engine?.setDraft(value)
+        }
+        draftSyncWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     func stop() {
@@ -1558,6 +1707,275 @@ final class RelayChatStore: ObservableObject {
         engine?.rpc(method: "clearImages", args: [:]) { _ in }
     }
 
+    // MARK: - Queue / tasks / drafts
+
+    func refreshQueue() {
+        runRPC("refreshRemoteQueue") { [weak self] result in
+            if case .failure(let error) = result { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    func queueSendNow(_ item: BridgeQueueItem, interrupt: Bool = true, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("queueSendNow", args: ["id": item.id, "interrupt": interrupt]) { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func queueEdit(_ id: String, text: String, baseHash: String?, completion: @escaping (Bool, String?) -> Void) {
+        var args: [String: Any] = ["id": id, "text": text]
+        if let baseHash, !baseHash.isEmpty { args["baseHash"] = baseHash }
+        runRPC("queueEdit", args: args, successToast: "Queued message updated") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func queueCancel(_ id: String, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("queueCancel", args: ["id": id], successToast: "Queued message canceled") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func fetchQueueFullText(_ id: String, completion: @escaping (String?, String?, String?) -> Void) {
+        runRPC("queueFetchFullText", args: ["id": id]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                completion(data["text"] as? String, data["textHash"] as? String, nil)
+            case .failure(let error):
+                completion(nil, nil, error.localizedDescription)
+            }
+        }
+    }
+
+    func outboxRetry(_ item: BridgeOutboxItem, reviewed: Bool, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("outboxRetry", args: ["cid": item.cid, "reviewed": reviewed]) { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func outboxCancel(_ item: BridgeOutboxItem, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("outboxCancel", args: ["cid": item.cid]) { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Session row actions
+
+    func renameSession(_ row: BridgeSession, name: String, completion: @escaping (Bool, String?) -> Void) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            completion(false, "Enter a session name")
+            return
+        }
+        runRPC("renameSession", args: ["name": trimmed, "sessionId": row.id, "deviceId": row.deviceId], successToast: "Session name changed") { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func exportSession(_ row: BridgeSession, format: String, completion: @escaping (ExportSessionResult?, String?) -> Void) {
+        exportSession(sessionId: row.id, deviceId: row.deviceId, format: format, completion: completion)
+    }
+
+    func exportSession(sessionId: String, deviceId: String, format: String, completion: @escaping (ExportSessionResult?, String?) -> Void) {
+        runRPC("exportSession", args: ["sessionId": sessionId, "deviceId": deviceId, "format": format]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                completion(ExportSessionResult(
+                    text: data["text"] as? String ?? "",
+                    truncated: data["truncated"] as? Bool ?? false,
+                    chars: data["chars"] as? Int,
+                    bytes: data["bytes"] as? Int
+                ), nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    func deleteSession(_ row: BridgeSession, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("deleteSession", args: ["sessionId": row.id, "deviceId": row.deviceId]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let status = data["status"] as? String ?? "deleted"
+                let method = data["method"] as? String
+                if status == "already_deleted" {
+                    completion(true, "The file was already gone. Server copies have been cleared")
+                } else if method == "trash" {
+                    completion(true, "Moved to the trash")
+                } else {
+                    completion(true, "Deleted from the device")
+                }
+            case .failure(let error):
+                completion(false, "Delete failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func forkSessionFile(_ row: BridgeSession, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("forkSessionFile", args: ["sessionId": row.id, "deviceId": row.deviceId]) { result in
+            switch result {
+            case .success: completion(true, "Branched into a new session")
+            case .failure(let error): completion(false, "Branching failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func loadTree(filter: String, query: String, completion: @escaping ([TreeFlatNode], Int, String?) -> Void) {
+        runRPC("getTree", args: ["filter": filter, "query": query]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let nodes = (data["nodes"] as? [[String: Any]] ?? []).compactMap { item -> TreeFlatNode? in
+                    guard let id = item["id"] as? String, !id.isEmpty else { return nil }
+                    return TreeFlatNode(
+                        id: id,
+                        label: item["label"] as? String ?? "Node",
+                        depth: item["depth"] as? Int ?? 0,
+                        current: item["current"] as? Bool ?? false,
+                        entryType: item["entryType"] as? String ?? "",
+                        role: item["role"] as? String ?? "",
+                        bookmarked: item["bookmarked"] as? Bool ?? false
+                    )
+                }
+                completion(nodes, data["total"] as? Int ?? nodes.count, nil)
+            case .failure(let error):
+                completion([], 0, error.localizedDescription)
+            }
+        }
+    }
+
+    func navigateTree(_ nodeId: String, summarize: Bool, completion: @escaping (Bool, String?) -> Void) {
+        runRPC("navigateTree", args: ["targetId": nodeId, "summarize": summarize]) { [weak self] result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let notice = data["notice"] as? String ?? "Jumped to the selected node"
+                self?.flash(notice)
+                completion(true, nil)
+            case .failure(let error):
+                completion(false, "Jump failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - Devices / pairing / diagnostics
+
+    func saveAdminToken(_ token: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        savedAdminToken = trimmed
+        hasSavedAdminToken = true
+        PiKeychain.set(Self.adminTokenKey, trimmed)
+        flash("Admin token saved")
+    }
+
+    func createPairCode(replacePairRef: String = "", completion: @escaping (PairCodeResult?, String?) -> Void) {
+        guard !savedAdminToken.isEmpty else {
+            completion(nil, "An admin token is required to generate pairing codes or revoke devices")
+            return
+        }
+        var args: [String: Any] = ["adminToken": savedAdminToken]
+        if !replacePairRef.isEmpty { args["replacePairRef"] = replacePairRef }
+        runRPC("createPairCode", args: args) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let code = data["code"] as? String ?? ""
+                let commands = data["commands"] as? [[String: Any]] ?? []
+                let unix = commands.first(where: { ($0["platform"] as? String) == "unix" })?["command"] as? String ?? ""
+                let windows = commands.first(where: { ($0["platform"] as? String) == "windows" })?["command"] as? String ?? ""
+                guard !code.isEmpty else {
+                    completion(nil, "The server did not provide a pairing code")
+                    return
+                }
+                completion(PairCodeResult(
+                    code: code,
+                    displayCode: data["displayCode"] as? String ?? code,
+                    expiresAt: Self.double(data["expiresAt"]) ?? 0,
+                    pairRef: data["pairRef"] as? String ?? "",
+                    unixCommand: unix,
+                    windowsCommand: windows
+                ), nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    func revokeDevice(_ deviceId: String, completion: @escaping (Bool, String?) -> Void) {
+        guard !savedAdminToken.isEmpty else {
+            completion(false, "An admin token is required to generate pairing codes or revoke devices")
+            return
+        }
+        runRPC("revokeDevice", args: ["deviceId": deviceId, "adminToken": savedAdminToken]) { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func loadHostDiag(deviceId: String, completion: @escaping (HostDiagResult?, String?) -> Void) {
+        runRPC("loadHostDiag", args: ["deviceId": deviceId]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let available = data["available"] as? Bool ?? false
+                let message = data["message"] as? String ?? ""
+                guard available, let d = data["diag"] as? [String: Any] else {
+                    completion(HostDiagResult(available: false, message: message, diag: nil), nil)
+                    return
+                }
+                let errors = (d["recentErrors"] as? [[String: Any]] ?? []).enumerated().map { index, item in
+                    HostDiagIssue(
+                        id: "\(index)-\(item["at"] as? Double ?? 0)-\(item["code"] as? String ?? "")",
+                        code: item["code"] as? String ?? "",
+                        message: item["message"] as? String ?? "",
+                        at: Self.double(item["at"])
+                    )
+                }
+                let diag = HostDiagModel(
+                    piVersion: d["piVersion"] as? String ?? "",
+                    nodeVersion: d["nodeVersion"] as? String ?? "",
+                    platform: d["platform"] as? String ?? "",
+                    arch: d["arch"] as? String ?? "",
+                    extensionVersion: d["extensionVersion"] as? String ?? "",
+                    attachActive: d["attachActive"] as? Bool,
+                    attachExpiresAt: Self.double(d["attachExpiresAt"]),
+                    attachDeviceId: d["attachDeviceId"] as? String ?? "",
+                    tapState: d["tapState"] as? String ?? "",
+                    tapCaptures: d["tapCaptures"] as? Int,
+                    tapOpen: d["tapOpen"] as? Int,
+                    recentErrors: errors,
+                    logTail: d["logTail"] as? String ?? ""
+                )
+                completion(HostDiagResult(available: true, message: "", diag: diag), nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
     func apply(json: String) {
         guard let data = json.data(using: .utf8) else { return }
         do {
@@ -1614,6 +2032,12 @@ final class RelayChatStore: ObservableObject {
         backedUp = payload.viewerIdentity.backedUp
         backedUpAt = payload.viewerIdentity.backedUpAt
         keyMismatch = payload.viewerIdentity.keyMismatch
+        if draftOwnerRoomId != payload.roomId {
+            draftOwnerRoomId = payload.roomId
+            draft = payload.draft
+            lastDraftFromEngine = payload.draft
+            draftSyncWork?.cancel()
+        }
         roomId = payload.roomId
         serverName = payload.serverName
         model = payload.model
@@ -1645,6 +2069,11 @@ final class RelayChatStore: ObservableObject {
         pendingImageCount = payload.pendingImageCount
         sendMode = payload.sendMode
         serverCaps = payload.serverCaps
+        queue = payload.queue
+        tasks = payload.tasks
+        taskProgress = payload.taskProgress
+        taskListUnavailable = payload.taskListUnavailable
+        subagents = payload.subagents
         if pendingImageCount == 0 {
             if !pendingImagePreviews.isEmpty { pendingImagePreviews = [] }
         } else if pendingImagePreviews.count > pendingImageCount {
