@@ -93,6 +93,18 @@ extension View {
             fallbackStroke: colors.strokeSoft,
             interactive: interactive
         )
+        .compositingGroup()
+        .shadow(color: Color.black.opacity(0.07), radius: 10, x: 0, y: 4)
+    }
+
+    /// Glass capsule pill for secondary / toolbar buttons inside sheets.
+    func piGlassPill(_ colors: PiColorTokens, interactive: Bool = true) -> some View {
+        piGlassSurface(
+            AnyShape(Capsule()),
+            fallbackFill: colors.surface,
+            fallbackStroke: colors.strokeSoft,
+            interactive: interactive
+        )
     }
 
     /// Sheet backdrop: translucent Liquid Glass material on iOS 26, opaque canvas on older iOS.
@@ -111,7 +123,11 @@ private struct PiSheetBackdropModifier: ViewModifier {
                 .background(
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial)
-                        colors.canvas.opacity(0.82)
+                        LinearGradient(
+                            colors: [colors.surface.opacity(0.55), colors.canvas.opacity(0.80)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     }
                     .ignoresSafeArea()
                 )

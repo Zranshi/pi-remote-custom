@@ -242,19 +242,10 @@ struct ConnectionSheetView: View {
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
-        ScrollView {
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Connection", trailingTitle: "Done") { dismiss() }
+            ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .center) {
-                    Text("Connection")
-                        .font(.system(size: PiTokens.fontSizeXl, weight: .bold))
-                        .foregroundColor(colors.ink)
-                    Spacer()
-                    Button("Done") { dismiss() }
-                        .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
-                        .foregroundColor(colors.ink)
-                }
-                .padding(.top, 8)
-
                 Text("The native views are rendered by SwiftUI; connection, rooms, transcript and tools are driven by the existing Pi-Remote Web logic running in the hidden WKWebView.")
                     .font(.system(size: PiTokens.fontSizeSm))
                     .foregroundColor(colors.muted)
@@ -272,8 +263,7 @@ struct ConnectionSheetView: View {
                         .keyboardType(.URL)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(colors.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusControl)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -287,8 +277,7 @@ struct ConnectionSheetView: View {
                         .disableAutocorrection(true)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(colors.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusControl)
                     if store.hasSavedConnection {
                         Text("Saved token is kept in this iPhone's Keychain.")
                             .font(.system(size: PiTokens.fontSizeXs))
@@ -307,8 +296,7 @@ struct ConnectionSheetView: View {
                         .disableAutocorrection(true)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(colors.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                        .piSheetCard(colors, radius: PiTokens.radiusControl)
                     Text("Only needed once on this iPhone to register a viewer identity for encrypted sessions. Leave empty if already enabled or if the relay has no encryption.")
                         .font(.system(size: PiTokens.fontSizeXs))
                         .foregroundColor(colors.muted)
@@ -342,6 +330,9 @@ struct ConnectionSheetView: View {
                                 .foregroundColor(colors.danger)
                         }
                     }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .piSheetCard(colors, radius: PiTokens.radiusCard)
                 }
 
                 Button {
@@ -377,9 +368,11 @@ struct ConnectionSheetView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 24)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+            }
         }
-        .background(colors.canvas.ignoresSafeArea())
+        .piSheetBackdrop(colors)
         .onAppear {
             if url.isEmpty { url = store.savedRelayURL }
         }

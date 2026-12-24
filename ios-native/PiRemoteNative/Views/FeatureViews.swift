@@ -27,19 +27,46 @@ struct PiToastView: View {
 struct PiSheetHeader: View {
     let title: String
     var trailingTitle: String = "Done"
+    var trailingIcon: String? = nil
+    var onIcon: (() -> Void)? = nil
     var onTrailing: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
+    init(
+        title: String,
+        trailingTitle: String = "Done",
+        trailingIcon: String? = nil,
+        onIcon: (() -> Void)? = nil,
+        onTrailing: @escaping () -> Void
+    ) {
+        self.title = title
+        self.trailingTitle = trailingTitle
+        self.trailingIcon = trailingIcon
+        self.onIcon = onIcon
+        self.onTrailing = onTrailing
+    }
+
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             Text(title)
                 .font(.system(size: 22, weight: .bold))
                 .foregroundColor(colors.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Spacer(minLength: 0)
+            if let trailingIcon, let onIcon {
+                Button(action: onIcon) {
+                    Image(systemName: trailingIcon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .piGlassPill(colors)
+                .accessibilityLabel("Refresh")
+            }
             Button(action: onTrailing) {
                 Text(trailingTitle)
                     .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
@@ -48,12 +75,7 @@ struct PiSheetHeader: View {
                     .frame(height: 36)
             }
             .buttonStyle(.plain)
-            .piGlassSurface(
-                AnyShape(Capsule()),
-                fallbackFill: colors.surface,
-                fallbackStroke: colors.strokeSoft,
-                interactive: true
-            )
+            .piGlassPill(colors)
         }
         .padding(.horizontal, 20)
         .padding(.top, 24)
@@ -472,24 +494,16 @@ struct PiScheduledView: View {
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
         VStack(spacing: 0) {
-            HStack {
-                Text("Scheduled")
-                    .font(.system(size: PiTokens.fontSizeLg, weight: .bold))
-                    .foregroundColor(colors.ink)
-                Spacer()
-                if canCreate {
-                    Button("New") { showCreate = true }
-                        .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
-                        .foregroundColor(colors.ink)
-                }
-                Button("Done") { dismiss() }
-                    .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
-                    .foregroundColor(colors.ink)
-                    .padding(.leading, 12)
+            if canCreate {
+                PiSheetHeader(
+                    title: "Scheduled",
+                    trailingTitle: "Done",
+                    trailingIcon: "plus",
+                    onIcon: { showCreate = true }
+                ) { dismiss() }
+            } else {
+                PiSheetHeader(title: "Scheduled", trailingTitle: "Done") { dismiss() }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -750,27 +764,12 @@ struct PiDevicesView: View {
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
         VStack(spacing: 0) {
-            HStack {
-                Text("Devices")
-                    .font(.system(size: PiTokens.fontSizeLg, weight: .bold))
-                    .foregroundColor(colors.ink)
-                Spacer()
-                Button {
-                    store.refreshSessions()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(colors.ink)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                Button("Done") { dismiss() }
-                    .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
-                    .foregroundColor(colors.ink)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
+            PiSheetHeader(
+                title: "Devices",
+                trailingTitle: "Done",
+                trailingIcon: "arrow.clockwise",
+                onIcon: { store.refreshSessions() }
+            ) { dismiss() }
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -869,12 +868,18 @@ struct PiDevicesView: View {
                         .font(.system(size: PiTokens.fontSizeSm))
                         .foregroundColor(colors.muted)
                     Spacer()
-                    Button(pairing == nil ? "Generate pairing code" : "Regenerate") {
+                    Button {
                         generatePairCode()
+                    } label: {
+                        Text(pairing == nil ? "Generate pairing code" : "Regenerate")
+                            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                            .foregroundColor(colors.ink)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
                     }
-                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
-                    .foregroundColor(colors.ink)
                     .buttonStyle(.plain)
+                    .piGlassPill(colors)
                     .disabled(generating)
                 }
                 if generating {
@@ -995,42 +1000,21 @@ struct PiDevicesView: View {
                 }
                 .padding(.leading, 36)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if device.id != store.selectedDeviceId {
-                    Button("Select device") {
+                    deviceActionButton("Select device", color: colors.ink, colors: colors) {
                         store.selectDevice(device.id)
                     }
-                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
-                    .foregroundColor(colors.ink)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    .background(colors.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
-                    .buttonStyle(.plain)
                 }
                 if device.online {
-                    Button("Diagnostics") {
+                    deviceActionButton("Diagnostics", color: colors.ink, colors: colors) {
                         diagDevice = device
                     }
-                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
-                    .foregroundColor(colors.ink)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    .background(colors.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
-                    .buttonStyle(.plain)
                 }
                 if store.canManageDevices && store.hasSavedAdminToken {
-                    Button("Revoke") {
+                    deviceActionButton("Revoke", color: colors.danger, colors: colors) {
                         revokeTarget = device
                     }
-                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
-                    .foregroundColor(colors.danger)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    .background(colors.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusSmall, style: .continuous))
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.leading, 36)
@@ -1038,6 +1022,20 @@ struct PiDevicesView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .piSheetCard(colors, radius: PiTokens.radiusCard)
+    }
+
+    private func deviceActionButton(_ title: String, color: Color, colors: PiColorTokens, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                .foregroundColor(color)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 9)
+                .frame(minHeight: 32)
+        }
+        .buttonStyle(.plain)
+        .piGlassPill(colors)
     }
 
     private func generatePairCode() {
@@ -1092,28 +1090,12 @@ struct PiUsageView: View {
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
         VStack(spacing: 0) {
-            HStack {
-                Text("Usage activity")
-                    .font(.system(size: PiTokens.fontSizeLg, weight: .bold))
-                    .foregroundColor(colors.ink)
-                Spacer()
-                Button {
-                    load(force: true)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(colors.ink)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                .disabled(refreshing)
-                Button("Done") { dismiss() }
-                    .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
-                    .foregroundColor(colors.ink)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
+            PiSheetHeader(
+                title: "Usage activity",
+                trailingTitle: "Done",
+                trailingIcon: "arrow.clockwise",
+                onIcon: { if !refreshing { load(force: true) } }
+            ) { dismiss() }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -1130,6 +1112,7 @@ struct PiUsageView: View {
                             Text("Showing relay cached data. It will update automatically when the device reconnects.")
                                 .font(.system(size: PiTokens.fontSizeSm))
                                 .foregroundColor(colors.warning)
+                                .padding(.horizontal, 16)
                         }
                         if let totals = summary.totals {
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -1138,6 +1121,7 @@ struct PiUsageView: View {
                                 usageCard(title: "Sessions · 30d", value: "\(Int(totals.sessions))", colors: colors)
                                 usageCard(title: "Active days", value: "\(Int(totals.activeDays))", colors: colors)
                             }
+                            .padding(.horizontal, 16)
                         }
                         if !summary.days.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
@@ -1163,6 +1147,7 @@ struct PiUsageView: View {
                             }
                             .padding(12)
                             .piSheetCard(colors, radius: PiTokens.radiusCard)
+                            .padding(.horizontal, 16)
                         }
                         if !summary.models.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
@@ -1185,6 +1170,7 @@ struct PiUsageView: View {
                             }
                             .padding(12)
                             .piSheetCard(colors, radius: PiTokens.radiusCard)
+                            .padding(.horizontal, 16)
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             if summary.streakLongest > 0 {
@@ -1208,6 +1194,10 @@ struct PiUsageView: View {
                                     .foregroundColor(colors.muted)
                             }
                         }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
+                        .padding(.horizontal, 16)
                     } else {
                         PiEmptyStateView(title: error.isEmpty ? "No usage activity yet" : error, subtitle: error.isEmpty ? "Your usage activity will appear here once you start chatting with pi." : "")
                             .padding(.horizontal, 16)
@@ -1506,8 +1496,7 @@ struct PiSessionInfoView: View {
                                 .foregroundColor(colors.ink)
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 44)
-                                .background(colors.surface)
-                                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                                .piSheetCard(colors, radius: PiTokens.radiusControl, interactive: true)
                         }
                         .buttonStyle(.plain)
                         .disabled(store.roomId.isEmpty || store.isStreaming || !store.online)

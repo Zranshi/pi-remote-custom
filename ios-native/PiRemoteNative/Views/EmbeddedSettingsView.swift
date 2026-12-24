@@ -56,7 +56,13 @@ struct SettingsSheetView: View {
 
     var body: some View {
         let colors = self.colors
-        NavigationView {
+        VStack(spacing: 0) {
+            PiSheetHeader(
+                title: "Settings",
+                trailingTitle: "Done",
+                trailingIcon: "arrow.clockwise",
+                onIcon: { if store.authed && !store.settingsLoading { refreshAll() } }
+            ) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if !store.settingsError.isEmpty {
@@ -76,26 +82,11 @@ struct SettingsSheetView: View {
                     approvalCard(colors)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 12)
+                .padding(.top, 4)
                 .padding(.bottom, 32)
             }
-            .background(colors.canvas.ignoresSafeArea())
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        refreshAll()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .disabled(!store.authed || store.settingsLoading)
-                }
-            }
         }
+        .piSheetBackdrop(colors)
         .onAppear {
             syncDrafts()
             refreshAll()
@@ -170,12 +161,7 @@ struct SettingsSheetView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(colors.surface)
-            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous)
-                    .stroke(colors.strokeSoft, lineWidth: 0.5)
-            )
+            .piSheetCard(colors, radius: PiTokens.radiusCard)
     }
 
     // MARK: - Connection
@@ -350,9 +336,7 @@ struct SettingsSheetView: View {
                             .disableAutocorrection(true)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 44)
-                            .background(colors.canvas)
-                            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+                            .piSheetCard(colors, radius: PiTokens.radiusControl)
                         SettingsActionButton(title: "Enable identity", filled: true, colors: colors) {
                             let token = adminTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !token.isEmpty else { return }
@@ -462,18 +446,14 @@ struct SettingsSheetView: View {
                 .disableAutocorrection(true)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 42)
-                .background(colors.canvas)
-                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+                .piSheetCard(colors, radius: PiTokens.radiusControl)
             SecureField("Confirm passphrase", text: $exportConfirm)
                 .font(.system(size: PiTokens.fontSizeMd))
                 .textInputAutocapitalization(.never)
                 .disableAutocorrection(true)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 42)
-                .background(colors.canvas)
-                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+                .piSheetCard(colors, radius: PiTokens.radiusControl)
             if !exportMessage.isEmpty {
                 Text(exportMessage)
                     .font(.system(size: PiTokens.fontSizeSm))
@@ -560,18 +540,14 @@ struct SettingsSheetView: View {
                     .frame(minHeight: 96)
                     .opacity(importJson.isEmpty ? 0.02 : 1)
             }
-            .background(colors.canvas)
-            .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+            .piSheetCard(colors, radius: PiTokens.radiusControl)
             SecureField("Backup passphrase", text: $importPassphrase)
                 .font(.system(size: PiTokens.fontSizeMd))
                 .textInputAutocapitalization(.never)
                 .disableAutocorrection(true)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 42)
-                .background(colors.canvas)
-                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+                .piSheetCard(colors, radius: PiTokens.radiusControl)
             if !importMessage.isEmpty {
                 Text(importMessage)
                     .font(.system(size: PiTokens.fontSizeSm))
@@ -627,53 +603,65 @@ struct SettingsSheetView: View {
                     .foregroundColor(colors.muted)
             } else {
                 VStack(spacing: 8) {
-                    ForEach(store.viewers) { viewer in
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(viewer.name)
-                                        .font(.system(size: PiTokens.fontSizeMd, weight: .medium))
-                                        .foregroundColor(viewer.revoked ? colors.muted : colors.ink)
+                    ForEach(Array(store.viewers.enumerated()), id: \.element.id) { index, viewer in
+                        VStack(spacing: 0) {
+                            if index > 0 {
+                                Rectangle().fill(colors.strokeSoft).frame(height: 0.5)
+                            }
+                            HStack(alignment: .center, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(viewer.name)
+                                            .font(.system(size: PiTokens.fontSizeMd, weight: .medium))
+                                            .foregroundColor(viewer.revoked ? colors.muted : colors.ink)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        if viewer.admin {
+                                            Text("admin")
+                                                .font(.system(size: PiTokens.fontSizeXs, weight: .bold))
+                                                .foregroundColor(colors.accentText)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(colors.accentSoft)
+                                                .clipShape(Capsule())
+                                        }
+                                        if viewer.viewerId == store.viewerId {
+                                            Text("this device")
+                                                .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                                                .foregroundColor(colors.muted)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .piGlassPill(colors, interactive: false)
+                                        }
+                                        if viewer.revoked {
+                                            Text("revoked")
+                                                .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                                                .foregroundColor(colors.danger)
+                                        }
+                                    }
+                                    Text(viewer.keyFp.isEmpty ? viewer.viewerId : viewer.keyFp)
+                                        .font(.system(size: PiTokens.fontSizeXs, design: .monospaced))
+                                        .foregroundColor(colors.muted)
                                         .lineLimit(1)
-                                    if viewer.admin {
-                                        Text("admin")
-                                            .font(.system(size: PiTokens.fontSizeXs, weight: .bold))
-                                            .foregroundColor(colors.accentText)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(colors.accentSoft)
-                                            .clipShape(Capsule())
-                                    }
-                                    if viewer.viewerId == store.viewerId {
-                                        Text("this device")
-                                            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
-                                            .foregroundColor(colors.muted)
-                                    }
-                                    if viewer.revoked {
-                                        Text("revoked")
+                                        .truncationMode(.middle)
+                                }
+                                Spacer(minLength: 4)
+                                if !viewer.revoked && viewer.viewerId != store.viewerId {
+                                    Button {
+                                        viewerToRevoke = viewer
+                                    } label: {
+                                        Text("Revoke")
                                             .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
                                             .foregroundColor(colors.danger)
+                                            .padding(.horizontal, 9)
+                                            .frame(minHeight: 30)
                                     }
+                                    .buttonStyle(.plain)
+                                    .piGlassPill(colors)
                                 }
-                                Text(viewer.keyFp.isEmpty ? viewer.viewerId : viewer.keyFp)
-                                    .font(.system(size: PiTokens.fontSizeXs, design: .monospaced))
-                                    .foregroundColor(colors.muted)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
                             }
-                            Spacer(minLength: 4)
-                            if !viewer.revoked && viewer.viewerId != store.viewerId {
-                                Button {
-                                    viewerToRevoke = viewer
-                                } label: {
-                                    Text("Revoke")
-                                        .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
-                                        .foregroundColor(colors.danger)
-                                }
-                                .buttonStyle(.plain)
-                            }
+                            .padding(.vertical, 8)
                         }
-                        .padding(.vertical, 2)
                     }
                 }
                 if !viewerMessage.isEmpty {
@@ -880,9 +868,7 @@ struct SettingsSheetView: View {
                         .frame(minHeight: 88)
                         .opacity(allowlistText.isEmpty ? 0.02 : 1)
                 }
-                .background(colors.canvas)
-                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous).stroke(colors.strokeSoft, lineWidth: 0.5))
+                .piSheetCard(colors, radius: PiTokens.radiusControl)
                 Text("\(parsedAllowlist.count) pattern\(parsedAllowlist.count == 1 ? "" : "s") · matched commands are auto-approved when the approval gate would otherwise ask")
                     .font(.system(size: PiTokens.fontSizeXs))
                     .foregroundColor(colors.muted)
@@ -929,12 +915,7 @@ private struct SettingsCard<Content: View>: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.surface)
-        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous)
-                .stroke(colors.strokeSoft, lineWidth: 0.5)
-        )
+        .piSheetCard(colors, radius: PiTokens.radiusCard)
     }
 }
 
@@ -946,17 +927,24 @@ private struct SettingsActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
-                .foregroundColor(filled ? colors.canvas : colors.ink)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 38)
-                .background(filled ? colors.ink : colors.surfaceMuted)
-                .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous)
-                        .stroke(filled ? Color.clear : colors.strokeSoft, lineWidth: 0.5)
-                )
+            Group {
+                if filled {
+                    Text(title)
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                        .foregroundColor(colors.canvas)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 38)
+                        .background(colors.ink)
+                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                } else {
+                    Text(title)
+                        .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 38)
+                        .piSheetCard(colors, radius: PiTokens.radiusControl, interactive: true)
+                }
+            }
         }
         .buttonStyle(.plain)
     }
