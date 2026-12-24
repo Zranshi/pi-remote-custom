@@ -581,12 +581,18 @@ struct MessageActionsRow: View {
     }
 }
 
+private struct MarkdownListItem: Equatable {
+    let text: String
+    let level: Int
+    let marker: String
+}
+
 private enum MarkdownBlock {
     case paragraph(String)
     case heading(Int, String)
     case code(String, String)
     case quote(String)
-    case list([String], Bool)
+    case list([MarkdownListItem])
     case table(MarkdownTable)
     case rule
 }
@@ -661,26 +667,43 @@ private enum MarkdownBlockParser {
                 blocks.append(.quote(quoteLines.joined(separator: "\n")))
                 continue
             }
-            if let _ = bulletItem(trimmed) {
-                var items: [String] = []
+            if bulletItem(trimmed) != nil || orderedItem(trimmed) != nil {
+                var items: [MarkdownListItem] = []
+                var counters: [Int: Int] = [:]
+                var lastLevel = 0
                 while index < lines.count {
-                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
-                    guard let item = bulletItem(candidate) else { break }
-                    items.append(item)
-                    index += 1
+                    let candidateRaw = lines[index]
+                    let candidate = candidateRaw.trimmingCharacters(in: .whitespaces)
+                    let level = listLevel(candidateRaw)
+                    if let item = bulletItem(candidate) {
+                        if level < lastLevel {
+                            for key in counters.keys where key > level { counters.removeValue(forKey: key) }
+                        }
+                        lastLevel = level
+                        let marker: String
+                        switch level % 3 {
+                        case 1: marker = "◦"
+                        case 2: marker = "▪"
+                        default: marker = "•"
+                        }
+                        items.append(MarkdownListItem(text: item, level: level, marker: marker))
+                        index += 1
+                        continue
+                    }
+                    if let item = orderedItem(candidate) {
+                        if level < lastLevel {
+                            for key in counters.keys where key > level { counters.removeValue(forKey: key) }
+                        }
+                        lastLevel = level
+                        let next = (counters[level] ?? 0) + 1
+                        counters[level] = next
+                        items.append(MarkdownListItem(text: item, level: level, marker: "\(next)."))
+                        index += 1
+                        continue
+                    }
+                    break
                 }
-                blocks.append(.list(items, false))
-                continue
-            }
-            if let _ = orderedItem(trimmed) {
-                var items: [String] = []
-                while index < lines.count {
-                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
-                    guard let item = orderedItem(candidate) else { break }
-                    items.append(item)
-                    index += 1
-                }
-                blocks.append(.list(items, true))
+                blocks.append(.list(items))
                 continue
             }
             var paragraphLines: [String] = []
@@ -718,6 +741,16 @@ private enum MarkdownBlockParser {
         while content.hasSuffix("#") { content.removeLast() }
         content = content.trimmingCharacters(in: .whitespaces)
         return (count, content)
+    }
+
+    private static func listLevel(_ line: String) -> Int {
+        var width = 0
+        for character in line {
+            if character == " " { width += 1 }
+            else if character == "\t" { width += 2 }
+            else { break }
+        }
+        return max(0, width / 2)
     }
 
     private static func bulletItem(_ line: String) -> String? {
@@ -843,20 +876,22 @@ struct MarkdownText: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .fixedSize(horizontal: false, vertical: true)
-        case .list(let items, let ordered):
+        case .list(let items):
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(ordered ? "\(index + 1)." : "•")
-                            .font(.system(size: fontSize))
+                        Text(item.marker)
+                            .font(.system(size: item.marker.count > 1 ? fontSize - 1 : fontSize))
                             .foregroundColor(colors.muted)
-                            .frame(minWidth: ordered ? 20 : 10, alignment: .trailing)
-                        piInlineMarkdown(item)
+                            .frame(minWidth: item.marker.count > 1 ? 22 : 10, alignment: .trailing)
+                        piInlineMarkdown(item.text)
                             .font(.system(size: fontSize))
                             .foregroundColor(color)
                             .lineSpacing(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.leading, CGFloat(item.level) * 18)
                 }
             }
         case .table(let table):
