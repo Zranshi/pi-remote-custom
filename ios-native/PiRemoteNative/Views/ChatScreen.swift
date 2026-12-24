@@ -462,14 +462,21 @@ struct MessageRow: View {
             VStack(alignment: .trailing, spacing: 5) {
                 HStack {
                     Spacer(minLength: 42)
-                    Text(message.text)
-                        .font(.system(size: PiTokens.fontSizeBase))
-                        .foregroundColor(colors.ink)
-                        .lineSpacing(4)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(colors.userBubble)
-                        .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusBubble, style: .continuous))
+                    VStack(alignment: .leading, spacing: message.text.isEmpty || message.images.isEmpty ? 0 : 8) {
+                        if !message.text.isEmpty {
+                            Text(message.text)
+                                .font(.system(size: PiTokens.fontSizeBase))
+                                .foregroundColor(colors.ink)
+                                .lineSpacing(4)
+                        }
+                        if !message.images.isEmpty {
+                            PiImageGridView(images: message.images, height: 140)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(colors.userBubble)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusBubble, style: .continuous))
                 }
                 if let failed = message.failed, !failed.isEmpty {
                     HStack(spacing: 8) {
@@ -1038,7 +1045,12 @@ struct ProcessSegmentsView: View {
                     if tools.count > 1 {
                         ToolGroupFold(tools: tools, running: running)
                     } else if let tool = tools.first {
-                        ToolRowView(tool: tool)
+                        VStack(alignment: .leading, spacing: 6) {
+                            ToolRowView(tool: tool)
+                            if !tool.images.isEmpty {
+                                PiImageGridView(images: tool.images, height: 150)
+                            }
+                        }
                     }
                 }
             }
@@ -1065,7 +1077,12 @@ struct ToolGroupFold: View {
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(tools) { tool in
-                    ToolRowView(tool: tool)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ToolRowView(tool: tool)
+                        if !tool.images.isEmpty {
+                            PiImageGridView(images: tool.images, height: 150)
+                        }
+                    }
                 }
             }
         }
@@ -1693,6 +1710,165 @@ struct ApprovalCardView: View {
         store.answerDialog(dialog, action: action, value: value, values: values, note: note)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             sending = false
+        }
+    }
+}
+
+struct PiImageGridView: View {
+    let images: [BridgeImage]
+    var height: CGFloat = 150
+
+    var body: some View {
+        if images.count == 1, let image = images.first {
+            PiImageItemView(image: image, height: height)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                        PiImageItemView(image: image, height: height)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PiImageItemView: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.colorScheme) private var colorScheme
+    let image: BridgeImage
+    let height: CGFloat
+    @State private var loading = false
+    @State private var error = ""
+    @State private var showLightbox = false
+
+    private var canLoad: Bool {
+        !image.entryId.isEmpty && (image.blockIndex ?? -1) >= 0
+    }
+
+    private var bytesLabel: String {
+        guard let bytes = image.bytes, bytes > 0 else { return "" }
+        if bytes >= 1024 * 1024 {
+            return String(format: " (%.1f MB)", Double(bytes) / 1048576.0)
+        }
+        let kb = max(1, Int((Double(bytes) / 1024.0).rounded()))
+        return " (\(kb) KB)"
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        if let decoded = decodedImage() {
+            Button {
+                showLightbox = true
+            } label: {
+                Image(uiImage: decoded)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: height)
+                    .frame(maxWidth: 280)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PiTokens.radiusCard, style: .continuous)
+                            .stroke(colors.strokeSoft, lineWidth: 0.5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .fullScreenCover(isPresented: $showLightbox) {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    Image(uiImage: decoded)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(16)
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Button {
+                                showLightbox = false
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 38, height: 38)
+                                    .background(Circle().fill(Color.white.opacity(0.18)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close image")
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, 12)
+                        Spacer()
+                    }
+                }
+                .preferredColorScheme(.dark)
+            }
+        } else if image.omitted {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(colors.muted)
+                    Text("Image omitted\(bytesLabel)")
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.ink2)
+                    Spacer(minLength: 0)
+                }
+                if !error.isEmpty {
+                    Text(error)
+                        .font(.system(size: PiTokens.fontSizeXs))
+                        .foregroundColor(colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if canLoad {
+                    Button {
+                        loadOriginal()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if loading {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(loading ? "Loading original…" : (error.isEmpty ? "Load original" : "Retry"))
+                                .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                        }
+                        .foregroundColor(colors.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                    }
+                    .buttonStyle(.plain)
+                    .piGlassPill(colors, interactive: true)
+                    .disabled(loading)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: 260, alignment: .leading)
+            .piSheetCard(colors, radius: PiTokens.radiusCard)
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: "photo")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(colors.muted)
+                Text("Image unavailable")
+                    .font(.system(size: PiTokens.fontSizeSm))
+                    .foregroundColor(colors.ink2)
+            }
+            .padding(12)
+            .piSheetCard(colors, radius: PiTokens.radiusCard)
+        }
+    }
+
+    private func decodedImage() -> UIImage? {
+        if let cached = store.imageCache[store.imageCacheKey(image)] { return cached }
+        guard !image.data.isEmpty, let data = Data(base64Encoded: image.data) else { return nil }
+        return UIImage(data: data)
+    }
+
+    private func loadOriginal() {
+        guard canLoad, !loading else { return }
+        loading = true
+        error = ""
+        store.fetchOriginalImage(image) { ok, message in
+            loading = false
+            if !ok { error = message ?? "Failed to load original image" }
         }
     }
 }

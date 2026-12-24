@@ -26,6 +26,7 @@ struct ToolCall: Identifiable, Equatable {
     var detail: String?
     var output: String
     var status: ToolStatus
+    var images: [BridgeImage]
 
     init(
         id: String = UUID().uuidString,
@@ -33,7 +34,8 @@ struct ToolCall: Identifiable, Equatable {
         command: String = "",
         detail: String? = nil,
         output: String = "",
-        status: ToolStatus = .completed
+        status: ToolStatus = .completed,
+        images: [BridgeImage] = []
     ) {
         self.id = id
         self.name = name
@@ -41,6 +43,7 @@ struct ToolCall: Identifiable, Equatable {
         self.detail = detail
         self.output = output
         self.status = status
+        self.images = images
     }
 
     var normalizedName: String {
@@ -174,6 +177,7 @@ struct ChatMessage: Identifiable, Equatable {
     var bridgeKey: String
     var failed: String?
     var isLastAssistant: Bool
+    var images: [BridgeImage]
 
     init(
         id: String = UUID().uuidString,
@@ -184,7 +188,8 @@ struct ChatMessage: Identifiable, Equatable {
         isRunning: Bool = false,
         bridgeKey: String = "",
         failed: String? = nil,
-        isLastAssistant: Bool = false
+        isLastAssistant: Bool = false,
+        images: [BridgeImage] = []
     ) {
         self.id = id
         self.role = role
@@ -195,6 +200,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.bridgeKey = bridgeKey
         self.failed = failed
         self.isLastAssistant = isLastAssistant
+        self.images = images
     }
 }
 
@@ -247,6 +253,15 @@ struct BridgePayload: Codable {
     let decryptFailureCount: Int
     let notice: String
     let viewerIdentity: BridgeViewerIdentity
+}
+
+struct BridgeImage: Codable, Equatable {
+    let data: String
+    let mimeType: String
+    let omitted: Bool
+    let bytes: Int?
+    let entryId: String
+    let blockIndex: Int?
 }
 
 struct BridgeViewerIdentity: Codable {
@@ -533,6 +548,7 @@ struct BridgeUser: Codable {
     let text: String
     let failed: String?
     let status: String?
+    let images: [BridgeImage]?
 }
 
 struct BridgeAssistant: Codable {
@@ -557,6 +573,7 @@ struct BridgeTool: Codable {
     let output: String
     let status: String
     let errorText: String?
+    let images: [BridgeImage]?
 }
 
 enum PiAppTheme: String, CaseIterable, Identifiable {
@@ -908,6 +925,7 @@ final class RelayChatStore: ObservableObject {
     @Published var taskProgress: BridgeTaskProgress?
     @Published var taskListUnavailable: Bool = false
     @Published var subagents: [BridgeSubagent] = []
+    @Published var imageCache: [String: UIImage] = [:]
 
     private var toastToken: Int = 0
     private var draftOwnerRoomId: String = ""
@@ -1888,6 +1906,39 @@ final class RelayChatStore: ObservableObject {
         }
     }
 
+    // MARK: - Transcript images
+
+    func imageCacheKey(_ image: BridgeImage) -> String {
+        "\(image.entryId):\(image.blockIndex ?? -1)"
+    }
+
+    func fetchOriginalImage(_ image: BridgeImage, completion: @escaping (Bool, String?) -> Void) {
+        guard !image.entryId.isEmpty, let index = image.blockIndex, index >= 0 else {
+            completion(false, "This image can't be loaded on this device")
+            return
+        }
+        runRPC("getImage", args: ["entryId": image.entryId, "blockIndex": index]) { result in
+            switch result {
+            case .success(let raw):
+                let dict = raw as? [String: Any] ?? [:]
+                if dict["ok"] as? Bool == false {
+                    completion(false, dict["error"] as? String ?? "Failed to load original image")
+                    return
+                }
+                guard let mime = dict["mimeType"] as? String, !mime.isEmpty,
+                      let base64 = dict["data"] as? String, !base64.isEmpty,
+                      let bytes = Data(base64Encoded: base64), let decoded = UIImage(data: bytes) else {
+                    completion(false, "The original image data is empty or in an invalid format")
+                    return
+                }
+                self.imageCache[self.imageCacheKey(image)] = decoded
+                completion(true, nil)
+            case .failure(let error):
+                completion(false, error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - Queue / tasks / drafts
 
     func refreshQueue() {
@@ -2218,6 +2269,7 @@ final class RelayChatStore: ObservableObject {
             draft = payload.draft
             lastDraftFromEngine = payload.draft
             draftSyncWork?.cancel()
+            imageCache = [:]
         }
         roomId = payload.roomId
         serverName = payload.serverName
@@ -2283,7 +2335,8 @@ final class RelayChatStore: ObservableObject {
                     role: .user,
                     text: user.text,
                     bridgeKey: user.key ?? turn.id,
-                    failed: user.failed
+                    failed: user.failed,
+                    images: user.images ?? []
                 ))
             }
             if let assistant = turn.assistant {
@@ -2299,7 +2352,8 @@ final class RelayChatStore: ObservableObject {
                             command: tool.command,
                             detail: tool.detail.isEmpty ? nil : tool.detail,
                             output: tool.output,
-                            status: Self.toolStatus(tool.status)
+                            status: Self.toolStatus(tool.status),
+                            images: tool.images ?? []
                         )
                     }
                     return ProcessSegment(id: sid, tools: tools)

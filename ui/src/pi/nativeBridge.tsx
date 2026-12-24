@@ -43,6 +43,15 @@ import { matchExactModel, matchThinkingLevel, matchResourceCommand, parseResourc
 import { decodeTextFile, insertFileBlock, TEXT_FILE_MAX_BYTES } from "@/chat/composerTools"
 import { INSPECT_PAGES, jsonTextOf, settingsOf, sessionStateRowsOf, systemPromptViewOf } from "@/pi/model/dialogsData"
 
+type BridgeImage = {
+  data: string
+  mimeType: string
+  omitted: boolean
+  bytes: number | null
+  entryId: string
+  blockIndex: number | null
+}
+
 type BridgeTool = {
   id: string
   name: string
@@ -51,6 +60,7 @@ type BridgeTool = {
   output: string
   status: "running" | "completed" | "failed" | "denied" | "cancelled"
   errorText: string
+  images: BridgeImage[]
 }
 
 type BridgeSegment =
@@ -67,7 +77,7 @@ type BridgeAssistant = {
 
 type BridgeTurn = {
   id: string
-  user: { key: string; text: string; failed: string | null; status: string | null } | null
+  user: { key: string; text: string; failed: string | null; status: string | null; images: BridgeImage[] } | null
   assistant: BridgeAssistant | null
 }
 
@@ -373,6 +383,23 @@ function toolStatus(block: PiToolBlock): BridgeTool["status"] {
   return "running"
 }
 
+function bridgeImages(list: unknown): BridgeImage[] {
+  if (!Array.isArray(list)) return []
+  const out: BridgeImage[] = []
+  for (const item of list) {
+    if (!isRecord(item)) continue
+    if (typeof item.mimeType !== "string" || !item.mimeType) continue
+    const data = typeof item.data === "string" ? item.data : ""
+    const omitted = item.omitted === true
+    if (!data && !omitted) continue
+    const entryId = typeof item.entryId === "string" ? item.entryId : ""
+    const blockIndex = typeof item.blockIndex === "number" && Number.isInteger(item.blockIndex) && item.blockIndex >= 0 ? item.blockIndex : null
+    const bytes = typeof item.bytes === "number" && Number.isFinite(item.bytes) && item.bytes >= 0 ? Math.floor(item.bytes) : null
+    out.push({ data, mimeType: item.mimeType, omitted, bytes, entryId, blockIndex })
+  }
+  return out
+}
+
 function bridgeTool(block: PiToolBlock): BridgeTool {
   const input = isRecord(block.input) ? block.input : {}
   const name = block.name || "tool"
@@ -414,6 +441,7 @@ function bridgeTool(block: PiToolBlock): BridgeTool {
     output,
     status: toolStatus(block),
     errorText: typeof block.errorText === "string" ? block.errorText : "",
+    images: bridgeImages((block as { images?: unknown }).images),
   }
 }
 
@@ -703,6 +731,7 @@ function buildState(relay: ReturnType<typeof useRelay>): BridgeState {
           text: turn.user.text,
           failed: typeof turn.user.failed === "string" && turn.user.failed ? turn.user.failed : null,
           status: typeof turn.user.status === "string" ? turn.user.status : null,
+          images: bridgeImages((turn.user as { images?: unknown }).images),
         }
       : null
     const id = turn.user?.key || turn.rest[0]?.key || `turn-${index}`
@@ -1548,6 +1577,27 @@ async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, ar
     case "clearPendingFiles": {
       relay.clearPendingFiles()
       return { ok: true }
+    }
+    case "getImage": {
+      const entryId = String(args.entryId || "").trim()
+      const blockIndex = Number(args.blockIndex)
+      if (!entryId) throw new Error("Missing image locator (entryId)")
+      if (!Number.isInteger(blockIndex) || blockIndex < 0) throw new Error("Invalid image position (blockIndex)")
+      const payload = await relay.getImage(entryId, blockIndex)
+      const record = isRecord(payload) ? payload : {}
+      const mimeType = typeof record.mimeType === "string" ? record.mimeType : ""
+      const data = typeof record.data === "string" ? record.data : ""
+      const bytes = typeof record.bytes === "number" && Number.isFinite(record.bytes) ? Math.floor(record.bytes) : null
+      if (record.compressed === true) {
+        return { ok: false, error: "The original image exceeds the web client's single-frame limit and can't be loaded; view it locally", compressed: true, bytes }
+      }
+      if (record.omitted === true) {
+        return { ok: false, error: "The original image wasn't included in the response; view it locally", bytes }
+      }
+      if (!mimeType || !data) {
+        return { ok: false, error: "The original image data is empty or in an invalid format", bytes }
+      }
+      return { ok: true, data, mimeType, bytes }
     }
     case "insertTextFile": {
       const name = String(args.name || "").trim() || "file.txt"
