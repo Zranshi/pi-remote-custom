@@ -315,6 +315,37 @@ struct BridgeFileRef: Codable, Identifiable, Equatable {
     var id: String { path }
 }
 
+struct BridgeSlashRow: Codable, Identifiable, Equatable {
+    let key: String
+    let name: String
+    let desc: String
+
+    var id: String { key }
+}
+
+struct BridgeSlashGroup: Codable, Equatable {
+    let title: String
+    let rows: [BridgeSlashRow]
+}
+
+struct BridgeSlashResult: Equatable {
+    let handled: Bool
+    let clearDraft: Bool
+    let fillDraft: String?
+    let action: String?
+    let dialog: String?
+    let notice: String?
+    let level: String?
+    let copyText: String?
+}
+
+struct BridgeHostInfo: Equatable {
+    let title: String
+    let text: String
+    let clipped: Bool
+    let mono: Bool
+}
+
 struct BridgeSession: Codable, Identifiable, Equatable {
     let id: String
     let deviceId: String
@@ -1750,6 +1781,111 @@ final class RelayChatStore: ObservableObject {
 
     func clearPendingFiles() {
         engine?.rpc(method: "clearPendingFiles", args: [:]) { _ in }
+    }
+
+    // MARK: - Slash commands / text files / host info
+
+    private func parseSlashResult(_ raw: Any?) -> BridgeSlashResult {
+        let data = raw as? [String: Any] ?? [:]
+        return BridgeSlashResult(
+            handled: data["handled"] as? Bool ?? false,
+            clearDraft: data["clearDraft"] as? Bool ?? false,
+            fillDraft: data["fillDraft"] as? String,
+            action: data["action"] as? String,
+            dialog: data["dialog"] as? String,
+            notice: data["notice"] as? String,
+            level: data["level"] as? String,
+            copyText: data["copyText"] as? String
+        )
+    }
+
+    func loadSlashCandidates(query: String, refresh: Bool = false, completion: @escaping ([BridgeSlashGroup]) -> Void) {
+        var args: [String: Any] = ["query": query]
+        if refresh { args["refresh"] = true }
+        runRPC("slashCandidates", args: args) { result in
+            guard case .success(let raw) = result else {
+                completion([])
+                return
+            }
+            let data = raw as? [String: Any] ?? [:]
+            let groups = (data["groups"] as? [[String: Any]] ?? []).compactMap { group -> BridgeSlashGroup? in
+                let rows = (group["rows"] as? [[String: Any]] ?? []).compactMap { item -> BridgeSlashRow? in
+                    guard let key = item["key"] as? String, let name = item["name"] as? String else { return nil }
+                    return BridgeSlashRow(key: key, name: name, desc: item["desc"] as? String ?? "")
+                }
+                guard !rows.isEmpty else { return nil }
+                return BridgeSlashGroup(title: group["title"] as? String ?? "", rows: rows)
+            }
+            completion(groups)
+        }
+    }
+
+    func runSlashRow(_ row: BridgeSlashRow, draft: String, completion: @escaping (BridgeSlashResult?, String?) -> Void) {
+        runRPC("runSlashRow", args: ["key": row.key, "draft": draft]) { result in
+            switch result {
+            case .success(let raw):
+                completion(self.parseSlashResult(raw), nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    func runSlashInput(_ text: String, completion: @escaping (BridgeSlashResult?, String?) -> Void) {
+        runRPC("runSlash", args: ["text": text]) { result in
+            switch result {
+            case .success(let raw):
+                completion(self.parseSlashResult(raw), nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    func insertTextFile(name: String, data: Data, completion: @escaping (Bool, String?, String?) -> Void) {
+        let safeName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeName.isEmpty else {
+            completion(false, "Could not read file", nil)
+            return
+        }
+        if data.count > 64 * 1024 {
+            completion(false, "\(safeName) exceeds 64 KB and wasn’t inserted", nil)
+            return
+        }
+        runRPC("insertTextFile", args: ["name": safeName, "dataBase64": data.base64EncodedString()]) { result in
+            switch result {
+            case .success(let raw):
+                let dict = raw as? [String: Any] ?? [:]
+                if dict["truncated"] as? Bool == true {
+                    let omitted = dict["omittedChars"] as? Int ?? 0
+                    completion(true, nil, "\(safeName) is too long; truncated \(omitted) characters")
+                } else {
+                    completion(true, nil, nil)
+                }
+            case .failure(let error):
+                completion(false, error.localizedDescription, nil)
+            }
+        }
+    }
+
+    func readHostInfo(kind: String, pageId: String = "", completion: @escaping (BridgeHostInfo?, String?) -> Void) {
+        var args: [String: Any] = ["kind": kind]
+        if !pageId.isEmpty { args["pageId"] = pageId }
+        runRPC("readHostInfo", args: args) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let info = BridgeHostInfo(
+                    title: data["title"] as? String ?? "",
+                    text: data["text"] as? String ?? "",
+                    clipped: data["clipped"] as? Bool ?? false,
+                    mono: data["mono"] as? Bool ?? false
+                )
+                completion(info, nil)
+            case .failure(let error):
+                completion(nil, error.localizedDescription)
+            }
+        }
     }
 
     // MARK: - Queue / tasks / drafts

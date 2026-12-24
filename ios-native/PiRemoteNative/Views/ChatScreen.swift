@@ -2,6 +2,7 @@ import SwiftUI
 import Foundation
 import UIKit
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct RootView: View {
     @EnvironmentObject private var store: RelayChatStore
@@ -17,6 +18,7 @@ struct RootView: View {
     @State private var showNewChat = false
     @State private var showSessionMenu = false
     @State private var showSessionInfo = false
+    @State private var showPalette = false
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
@@ -24,7 +26,8 @@ struct RootView: View {
             ChatScreen(
                 onOpenSidebar: { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = true } },
                 onOpenSessionMenu: { showSessionMenu = true },
-                onOpenSessionInfo: { showSessionInfo = true }
+                onOpenSessionInfo: { showSessionInfo = true },
+                onOpenPalette: { showPalette = true }
             )
 
             if showSidebar {
@@ -123,6 +126,11 @@ struct RootView: View {
         .sheet(isPresented: $showSessionInfo) {
             PiSessionInfoView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
         }
+        .sheet(isPresented: $showPalette) {
+            PiCommandPaletteView(onOpenSidebar: { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = true } })
+                .environmentObject(store)
+                .preferredColorScheme(store.theme.colorScheme)
+        }
         .preferredColorScheme(store.theme.colorScheme)
         .background(
             RelayEngineView(store: store)
@@ -144,6 +152,7 @@ struct ChatScreen: View {
     let onOpenSidebar: () -> Void
     var onOpenSessionMenu: () -> Void = {}
     var onOpenSessionInfo: () -> Void = {}
+    var onOpenPalette: () -> Void = {}
 
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
@@ -163,7 +172,7 @@ struct ChatScreen: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
-                ComposerView()
+                ComposerView(onOpenPalette: onOpenPalette)
                     .disabled(store.dialogs.contains(where: { $0.answerable }))
             }
         }
@@ -1691,14 +1700,52 @@ struct ApprovalCardView: View {
 struct ComposerView: View {
     @EnvironmentObject private var store: RelayChatStore
     @Environment(\.colorScheme) private var colorScheme
+    var onOpenPalette: () -> Void = {}
     @State private var selectedPhoto: PhotosPickerItem?
-    @State private var showModelPicker = false
-    @State private var showQueue = false
-    @State private var showTasks = false
-    @State private var showMentionSheet = false
+    @State private var activeSheet: ComposerSheet?
     @State private var showAttachMenu = false
     @State private var showPhotoPicker = false
+    @State private var showTextFileImporter = false
     @State private var attaching = false
+    @State private var slashGroups: [BridgeSlashGroup] = []
+    @State private var mentionCandidates: [BridgeFileRef] = []
+    @State private var suggestionToken = 0
+    @State private var showRenameAlert = false
+    @State private var renameText = ""
+    @State private var showCloneConfirm = false
+    @FocusState private var composerFocused: Bool
+
+    private enum ComposerSheet: Identifiable {
+        case model
+        case queue
+        case tasks
+        case mention
+        case settings
+        case newChat
+        case usage
+        case tree
+        case hostInfo(String)
+        case inspect
+        case compact
+        case sessionMenu(Bool)
+
+        var id: String {
+            switch self {
+            case .model: return "model"
+            case .queue: return "queue"
+            case .tasks: return "tasks"
+            case .mention: return "mention"
+            case .settings: return "settings"
+            case .newChat: return "newChat"
+            case .usage: return "usage"
+            case .tree: return "tree"
+            case .hostInfo(let kind): return "hostInfo-\(kind)"
+            case .inspect: return "inspect"
+            case .compact: return "compact"
+            case .sessionMenu(let fork): return "sessionMenu-\(fork)"
+            }
+        }
+    }
 
     private var hasText: Bool {
         !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1729,25 +1776,58 @@ struct ComposerView: View {
         return short.count > 20 ? String(short.prefix(19)) + "…" : short
     }
 
+    private var slashQuery: String? {
+        let text = store.draft
+        guard text.hasPrefix("/"), !text.contains(where: { $0.isWhitespace }) else { return nil }
+        return String(text.dropFirst())
+    }
+
+    private var mentionTrigger: (query: String, at: Int)? {
+        let text = store.draft
+        guard slashQuery == nil, store.pendingFiles.count < 10, let at = text.lastIndex(of: "@") else { return nil }
+        let after = text[text.index(after: at)...]
+        if after.contains(where: { $0.isWhitespace }) { return nil }
+        if at != text.startIndex {
+            let prev = text[text.index(before: at)]
+            if prev.isLetter || prev.isNumber || prev == "@" || prev == "/" { return nil }
+        }
+        let offset = text.distance(from: text.startIndex, to: at)
+        return (String(after), offset)
+    }
+
+    private var visibleMentionCandidates: [BridgeFileRef] {
+        guard let trigger = mentionTrigger else { return [] }
+        let q = trigger.query.lowercased()
+        let filtered = q.isEmpty ? mentionCandidates : mentionCandidates.filter {
+            $0.label.lowercased().contains(q) || $0.path.lowercased().contains(q)
+        }
+        return Array(filtered.prefix(8))
+    }
+
     var body: some View {
         let colors = PiTokens.colors(for: colorScheme)
         VStack(spacing: 6) {
+            if slashQuery != nil && !slashGroups.isEmpty {
+                slashSuggestionPanel(colors: colors)
+            } else if mentionTrigger != nil && !visibleMentionCandidates.isEmpty {
+                mentionSuggestionPanel(colors: colors)
+            }
             if !store.queue.summary.isEmpty || hasRunningTasks || !store.subagents.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if !store.queue.summary.isEmpty {
                             trayPill(label: store.queue.summary, icon: "list.bullet", colors: colors) {
-                                showQueue = true
+                                activeSheet = .queue
                             }
                         }
                         if hasRunningTasks {
                             trayPill(label: taskPillLabel, icon: "checklist", colors: colors) {
-                                showTasks = true
+                                activeSheet = .tasks
                             }
                         }
                         if !store.subagents.isEmpty {
                             trayPill(label: subagentPillLabel, icon: "person.2", colors: colors) {
-                                showTasks = true
+                                activeSheet = .tasks
                             }
                         }
                     }
@@ -1853,10 +1933,11 @@ struct ComposerView: View {
                 .tint(colors.accent)
                 .lineLimit(1...5)
                 .padding(.vertical, 8)
+                .focused($composerFocused)
 
                 if !modelLabel.isEmpty {
                     Button {
-                        showModelPicker = true
+                        activeSheet = .model
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "cpu")
@@ -1882,7 +1963,7 @@ struct ComposerView: View {
                     if store.isStreaming {
                         store.stop()
                     } else if hasContent {
-                        store.send()
+                        submit()
                     }
                 } label: {
                     Image(systemName: store.isStreaming ? "stop.fill" : (hasContent ? "arrow.up" : "mic"))
@@ -1908,8 +1989,17 @@ struct ComposerView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
+        .onAppear {
+            refreshSuggestions()
+        }
         .onChange(of: store.draft) { _ in
             store.syncDraftToEngine()
+            refreshSuggestions()
+        }
+        .onChange(of: store.roomId) { _ in
+            slashGroups = []
+            mentionCandidates = []
+            refreshSuggestions()
         }
         .onChange(of: selectedPhoto) { item in
             guard let item else { return }
@@ -1927,24 +2017,149 @@ struct ComposerView: View {
                 }
             }
         }
-        .sheet(isPresented: $showModelPicker) {
-            PiModelPickerView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
-        }
-        .sheet(isPresented: $showQueue) {
-            PiQueueSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
-        }
-        .sheet(isPresented: $showTasks) {
-            PiTasksSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
-        }
-        .sheet(isPresented: $showMentionSheet) {
-            PiMentionSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        .sheet(item: $activeSheet) { sheet in
+            sheetView(sheet)
+                .environmentObject(store)
+                .preferredColorScheme(store.theme.colorScheme)
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhoto, matching: .images)
         .confirmationDialog("Attach", isPresented: $showAttachMenu, titleVisibility: .hidden) {
             Button("Photo library") { showPhotoPicker = true }
-            Button("File reference") { showMentionSheet = true }
+            Button("File reference") { activeSheet = .mention }
+            Button("Text file") { showTextFileImporter = true }
             Button("Cancel", role: .cancel) {}
         }
+        .fileImporter(isPresented: $showTextFileImporter, allowedContentTypes: [.item]) { result in
+            handleTextFileImport(result)
+        }
+        .alert("Rename session", isPresented: $showRenameAlert) {
+            TextField("Session name", text: $renameText)
+            Button("Save") {
+                store.renameSession(renameText) { ok, message in
+                    if !ok { store.flash(message ?? "Rename failed") }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Clone current branch?", isPresented: $showCloneConfirm) {
+            Button("Clone") {
+                store.cloneSession { ok, message in
+                    if !ok { store.flash(message ?? "Clone failed") }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Copies the current branch into a new session. The new session will appear in the list.")
+        }
+    }
+
+    @ViewBuilder
+    private func sheetView(_ sheet: ComposerSheet) -> some View {
+        switch sheet {
+        case .model:
+            PiModelPickerView()
+        case .queue:
+            PiQueueSheet()
+        case .tasks:
+            PiTasksSheet()
+        case .mention:
+            PiMentionSheet()
+        case .settings:
+            SettingsSheetView()
+        case .newChat:
+            PiNewChatView()
+        case .usage:
+            PiUsageView()
+        case .tree:
+            PiTreeSheet()
+        case .hostInfo(let kind):
+            PiHostInfoSheet(kind: kind)
+        case .inspect:
+            PiInspectSheet()
+        case .compact:
+            PiCompactSheet()
+        case .sessionMenu(let startWithFork):
+            PiSessionMenuView(startWithFork: startWithFork)
+        }
+    }
+
+    private func slashSuggestionPanel(colors: PiColorTokens) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(slashGroups.enumerated()), id: \.offset) { _, group in
+                    if !group.title.isEmpty {
+                        Text(group.title.uppercased())
+                            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                            .foregroundColor(colors.muted)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 8)
+                            .padding(.bottom, 3)
+                    }
+                    ForEach(group.rows) { row in
+                        Button {
+                            selectSlashRow(row)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(row.name)
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(colors.ink)
+                                Text(row.desc)
+                                    .font(.system(size: PiTokens.fontSizeXs))
+                                    .foregroundColor(colors.muted)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.bottom, 6)
+        }
+        .frame(maxHeight: 220)
+        .piSheetCard(colors, radius: PiTokens.radiusControl)
+    }
+
+    private func mentionSuggestionPanel(colors: PiColorTokens) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(visibleMentionCandidates) { file in
+                    Button {
+                        insertMention(file)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(colors.muted)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(file.label)
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                                    .foregroundColor(colors.ink)
+                                    .lineLimit(1)
+                                if file.label != file.path {
+                                    Text(file.path)
+                                        .font(.system(size: PiTokens.fontSizeXs))
+                                        .foregroundColor(colors.muted)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .frame(maxHeight: 200)
+        .piSheetCard(colors, radius: PiTokens.radiusControl)
     }
 
     private func trayPill(label: String, icon: String, colors: PiColorTokens, action: @escaping () -> Void) -> some View {
@@ -1964,6 +2179,170 @@ struct ComposerView: View {
             .overlay(Capsule().stroke(colors.strokeSoft, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
+    }
+
+    private func refreshSuggestions() {
+        suggestionToken += 1
+        let token = suggestionToken
+        if let query = slashQuery {
+            mentionCandidates = []
+            let capture = query
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                guard token == suggestionToken else { return }
+                store.loadSlashCandidates(query: capture) { groups in
+                    guard token == suggestionToken else { return }
+                    slashGroups = groups
+                }
+            }
+        } else if let trigger = mentionTrigger {
+            slashGroups = []
+            let capture = trigger.query
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                guard token == suggestionToken else { return }
+                store.loadMentionCandidates(query: capture) { files, message in
+                    guard token == suggestionToken else { return }
+                    mentionCandidates = message == nil ? files : []
+                }
+            }
+        } else {
+            slashGroups = []
+            mentionCandidates = []
+        }
+    }
+
+    private func selectSlashRow(_ row: BridgeSlashRow) {
+        store.runSlashRow(row, draft: store.draft) { result, error in
+            handleSlashResult(result, error: error)
+        }
+    }
+
+    private func insertMention(_ file: BridgeFileRef) {
+        guard let trigger = mentionTrigger else { return }
+        let start = store.draft.index(store.draft.startIndex, offsetBy: trigger.at)
+        store.draft = String(store.draft[..<start]) + "@\(file.path) "
+        mentionCandidates = []
+        composerFocused = true
+        if !store.pendingFiles.contains(where: { $0.path == file.path }) {
+            store.addPendingFile(file.path) { ok, message in
+                if !ok { store.flash(message ?? "Could not attach file reference") }
+            }
+        }
+    }
+
+    private func submit() {
+        if store.isStreaming {
+            store.stop()
+            return
+        }
+        guard hasContent else { return }
+        let raw = store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.hasPrefix("/") {
+            store.runSlashInput(raw) { result, error in
+                if let error, !error.isEmpty {
+                    store.flash(error)
+                    return
+                }
+                if let result, result.handled {
+                    handleSlashResult(result, error: nil)
+                    return
+                }
+                store.send()
+            }
+        } else {
+            store.send()
+        }
+    }
+
+    private func handleSlashResult(_ result: BridgeSlashResult?, error: String?) {
+        if let error, !error.isEmpty {
+            store.flash(error)
+            return
+        }
+        guard let result else { return }
+        guard result.handled else { return }
+        if let fill = result.fillDraft {
+            store.draft = fill
+            composerFocused = true
+        } else if result.clearDraft {
+            store.draft = ""
+        }
+        if let notice = result.notice, !notice.isEmpty {
+            store.flash(notice)
+        }
+        switch result.action {
+        case "model":
+            activeSheet = .model
+        case "new":
+            activeSheet = .newChat
+        case "palette":
+            onOpenPalette()
+        case "regenerate":
+            store.regenerate { ok, message in
+                if !ok { store.flash(message ?? "Regenerate answer failed") }
+            }
+        case "copy":
+            let text = result.copyText ?? ""
+            UIPasteboard.general.string = text
+            store.flash(text.isEmpty ? "No response to copy yet" : "Copied the previous response")
+        case "dialog":
+            handleDialog(result.dialog)
+        default:
+            break
+        }
+    }
+
+    private func handleDialog(_ dialog: String?) {
+        guard let dialog else { return }
+        switch dialog {
+        case "compact":
+            activeSheet = .compact
+        case "tree":
+            activeSheet = .tree
+        case "usage":
+            activeSheet = .usage
+        case "system":
+            activeSheet = .hostInfo("systemPrompt")
+        case "settings":
+            activeSheet = .hostInfo("hostSettings")
+        case "session":
+            activeSheet = .hostInfo("sessionState")
+        case "tools":
+            activeSheet = .settings
+        case "fork":
+            activeSheet = .sessionMenu(true)
+        case "clone":
+            showCloneConfirm = true
+        case "rename":
+            if !store.roomId.isEmpty {
+                renameText = store.currentTitle
+                showRenameAlert = true
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleTextFileImport(_ result: Result<URL, Error>) {
+        guard let url = try? result.get() else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let size = values.fileSize, size > 64 * 1024 {
+            store.flash("\(name) exceeds 64 KB and wasn’t inserted")
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            store.flash("Could not read file")
+            return
+        }
+        store.insertTextFile(name: name, data: data) { ok, error, warning in
+            if !ok {
+                store.flash(error ?? "Could not read file")
+            } else if let warning, !warning.isEmpty {
+                store.flash(warning)
+            }
+        }
     }
 
     private static func preparedJPEG(_ data: Data) -> Data? {

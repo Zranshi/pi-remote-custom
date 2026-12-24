@@ -34,8 +34,14 @@ import { remoteQueueSegmentLabel, remoteQueueStatusLabel, remoteQueueSourceLabel
 import { flattenTree, filterTree, treeJumpArgs, type TreeFilterMode } from "@/chat/treeFlatten"
 import { normalizeHostDiag, hostDiagErrorText } from "@/pi/model/hostDiag"
 import { agentIsActive } from "@/chat/capsules/workingModel"
-import { collectTranscriptFiles, viewedMentionFiles, mergeMentionCandidates, mentionLabel, filterMentionFiles, MAX_PENDING_FILES } from "@/chat/composer/mention"
+import { collectTranscriptFiles, viewedMentionFiles, mergeMentionCandidates, mentionLabel, filterMentionFiles, MAX_PENDING_FILES, expandMentionText } from "@/chat/composer/mention"
 import { mentionPathsIn } from "@/components/pi/composer/mentionInline"
+import { SLASH_BUILTINS_COPY } from "@/pi/model/slashBuiltins"
+import { slashBuiltinRows } from "@/pi/model/slashMenu"
+import { slashMenuGroups } from "@/pi/model/composerInput"
+import { matchExactModel, matchThinkingLevel, matchResourceCommand, parseResourceCommands, parseSlashDetailed, resourceCommandText, resourceExecArgs, resourceSourceLabel, type ResourceCommand } from "@/chat/slashParse"
+import { decodeTextFile, insertFileBlock, TEXT_FILE_MAX_BYTES } from "@/chat/composerTools"
+import { INSPECT_PAGES, jsonTextOf, settingsOf, sessionStateRowsOf, systemPromptViewOf } from "@/pi/model/dialogsData"
 
 type BridgeTool = {
   id: string
@@ -818,6 +824,224 @@ function bridgeDialogs(relay: ReturnType<typeof useRelay>): BridgeDialog[] {
   })
 }
 
+type SlashRowResult = {
+  handled: boolean
+  clearDraft?: boolean
+  fillDraft?: string
+  action?: string
+  dialog?: string
+  notice?: string
+  level?: "warn" | "bad" | "info"
+  copyText?: string
+}
+
+let slashResourceCache: { key: string; resources: ResourceCommand[] } = { key: "", resources: [] }
+
+function slashCacheKey(relay: ReturnType<typeof useRelay>): string {
+  const nonce = (relay as unknown as { selectionNonce?: unknown }).selectionNonce
+  return `${relay.roomId || ""}|${typeof nonce === "string" ? nonce : ""}`
+}
+
+async function loadSlashResources(relay: ReturnType<typeof useRelay>, force = false): Promise<ResourceCommand[]> {
+  const key = slashCacheKey(relay)
+  if (!force && slashResourceCache.key === key) return slashResourceCache.resources
+  if (!relay.authed || !relay.online || !relay.roomId) {
+    slashResourceCache = { key, resources: [] }
+    return []
+  }
+  try {
+    const data = await relay.runCommand("get_commands")
+    const resources = parseResourceCommands(data)
+    slashResourceCache = { key, resources }
+    return resources
+  } catch {
+    slashResourceCache = { key, resources: [] }
+    return []
+  }
+}
+
+function builtinSlashRows() {
+  return slashBuiltinRows(SLASH_BUILTINS_COPY).map((row) => ({ key: row.key, name: row.name, desc: row.desc }))
+}
+
+function resourceSlashRows(resources: ResourceCommand[]) {
+  return resources.map((command) => ({
+    key: `resource:${command.name}`,
+    name: `/${command.name}`,
+    desc: `${command.executable ? "Execute" : "Not executable"} · ${resourceSourceLabel(command.source)}${command.description ? ` · ${command.description}` : ""}`,
+  }))
+}
+
+function slashGroupsFor(resources: ResourceCommand[], query: string) {
+  const groups = [
+    { title: "Built-in", rows: builtinSlashRows() },
+    { title: "Local resources", rows: resourceSlashRows(resources) },
+  ]
+  return slashMenuGroups(groups, query)
+}
+
+async function execResourceSlash(relay: ReturnType<typeof useRelay>, command: ResourceCommand, arg: string | null): Promise<SlashRowResult> {
+  if (!command.executable) {
+    return { handled: true, clearDraft: false, notice: `/${command.name} cannot be run from the web`, level: "warn" }
+  }
+  const text = resourceCommandText(command.name, arg)
+  if (!text) return { handled: true, clearDraft: false }
+  await relay.runCommand("prompt", resourceExecArgs(text, { busy: relay.busy, followUp: false }))
+  relay.setDraft("")
+  return { handled: true, clearDraft: true, notice: `Executed /${command.name}` }
+}
+
+const BUILTIN_DIALOG_OF: Record<string, string> = {
+  session: "session",
+  settings: "settings",
+  system: "system",
+  fork: "fork",
+  clone: "clone",
+  tree: "tree",
+  stats: "usage",
+  usage: "usage",
+  tools: "tools",
+  compact: "compact",
+}
+
+async function runSlashRowByKey(relay: ReturnType<typeof useRelay>, key: string, resources: ResourceCommand[]): Promise<SlashRowResult> {
+  if (key.startsWith("resource:")) {
+    const command = matchResourceCommand(resources, key.slice("resource:".length))
+    if (!command) throw new Error("Command is no longer available")
+    return execResourceSlash(relay, command, null)
+  }
+  const row = builtinSlashRows().find((item) => item.key === key)
+  if (!row) throw new Error("Unknown command")
+  switch (key) {
+    case "name":
+    case "follow": {
+      const filled = `${row.name} `
+      relay.setDraft(filled)
+      return { handled: true, clearDraft: false, fillDraft: filled }
+    }
+    case "model":
+    case "thinking":
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "model" }
+    case "new":
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "new" }
+    case "resume":
+    case "commands":
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "palette" }
+    case "copy": {
+      let text = ""
+      try {
+        const data = await relay.runCommand("get_last_assistant_text")
+        if (data && typeof data === "object" && "text" in data) text = String((data as { text?: unknown }).text ?? "")
+      } catch {
+        text = ""
+      }
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "copy", copyText: text }
+    }
+    case "regenerate":
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "regenerate" }
+    default: {
+      const dialog = BUILTIN_DIALOG_OF[key]
+      if (!dialog) return { handled: false }
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "dialog", dialog }
+    }
+  }
+}
+
+async function runSlashInput(relay: ReturnType<typeof useRelay>, rawText: string): Promise<SlashRowResult> {
+  const text = rawText.trim()
+  const parsed = parseSlashDetailed(text)
+  if (!parsed) return { handled: false }
+  relay.setDraft(text)
+  const arg = (parsed.arg ?? "").trim()
+  const resources = await loadSlashResources(relay)
+  const rows = builtinSlashRows()
+  const names = new Set(rows.map((row) => row.key))
+  if (parsed.name === "name" || parsed.name === "rename") {
+    if (!arg) {
+      if (!relay.roomId) return { handled: true, clearDraft: false, notice: "Open a session first", level: "warn" }
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "dialog", dialog: "rename" }
+    }
+    await relay.runCommand("set_session_name", { name: arg })
+    relay.setDraft("")
+    return { handled: true, clearDraft: true, notice: "Session name changed" }
+  }
+  if (parsed.name === "thinking" && arg) {
+    const data = await relay.runCommand("get_available_thinking_levels")
+    const levels = Array.isArray((data as { levels?: unknown })?.levels)
+      ? ((data as { levels: unknown[] }).levels.filter((item): item is string => typeof item === "string"))
+      : Array.isArray(data)
+        ? data.filter((item): item is string => typeof item === "string")
+        : []
+    const level = matchThinkingLevel(levels, arg)
+    if (!level) throw new Error(`Unknown thinking level "${arg}". Available: ${levels.join(", ")}`)
+    await relay.runCommand("set_thinking_level", { level })
+    relay.setDraft("")
+    return { handled: true, clearDraft: true, notice: `Thinking level set to ${level}` }
+  }
+  if (parsed.name === "model" && arg) {
+    const data = await relay.runCommand("get_available_models", { availableOnly: true })
+    const models = Array.isArray((data as { models?: unknown })?.models)
+      ? (data as { models: unknown[] }).models
+      : Array.isArray(data)
+        ? data
+        : []
+    const matched = matchExactModel(models, arg)
+    if (!matched) {
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "model" }
+    }
+    await relay.runCommand("set_model", { provider: matched.provider, modelId: matched.modelId })
+    relay.setDraft("")
+    return { handled: true, clearDraft: true, notice: `Model set to ${arg}` }
+  }
+  if (parsed.name === "follow") {
+    if (!arg) return { handled: true, clearDraft: false, notice: "Usage: /follow <additional message>", level: "warn" }
+    const attached = [...(relay.pendingFiles ?? [])]
+    const message = expandMentionText(arg, attached)
+    await relay.runCommand("follow_up", { message })
+    if (attached.length) relay.dropSentPendingFiles(attached)
+    relay.setDraft("")
+    return { handled: true, clearDraft: true, notice: "Queued to run after this turn ends" }
+  }
+  if (parsed.name === "compact") {
+    if (!arg) {
+      relay.setDraft("")
+      return { handled: true, clearDraft: true, action: "dialog", dialog: "compact" }
+    }
+    try {
+      const data = await relay.runCommand("compact", { customInstructions: arg })
+      relay.setDraft("")
+      const summary = compactionResultText(compactionNumbersOf(data))
+      return { handled: true, clearDraft: true, notice: summary || "Context compaction complete" }
+    } catch (error) {
+      relay.setDraft(text)
+      throw error
+    }
+  }
+  if (!arg && names.has(parsed.name)) {
+    return runSlashRowByKey(relay, parsed.name, resources)
+  }
+  if (!names.has(parsed.name)) {
+    const resource = matchResourceCommand(resources, parsed.raw)
+    if (resource) return execResourceSlash(relay, resource, parsed.arg)
+  }
+  return { handled: false }
+}
+
+function bytesFromBase64(value: string): Uint8Array {
+  const binary = atob(value)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
 async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, args: Record<string, unknown>): Promise<unknown> {
   switch (method) {
     case "loadSettings": {
@@ -1324,6 +1548,60 @@ async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, ar
     case "clearPendingFiles": {
       relay.clearPendingFiles()
       return { ok: true }
+    }
+    case "insertTextFile": {
+      const name = String(args.name || "").trim() || "file.txt"
+      const encoded = typeof args.dataBase64 === "string" ? args.dataBase64 : ""
+      const bytes = bytesFromBase64(encoded)
+      if (bytes.length > TEXT_FILE_MAX_BYTES) throw new Error(`${name} exceeds 64 KB and wasn’t inserted`)
+      const decoded = decodeTextFile(bytes)
+      if (!decoded.ok) throw new Error(decoded.reason)
+      const inserted = insertFileBlock(relay.draft || "", name, decoded.text)
+      if (!inserted.ok) throw new Error(inserted.reason)
+      relay.setDraft(inserted.text)
+      return { ok: true, truncated: inserted.truncated, omittedChars: inserted.omittedChars }
+    }
+    case "slashCandidates": {
+      const query = typeof args.query === "string" ? args.query : ""
+      const resources = await loadSlashResources(relay, args.refresh === true)
+      return { groups: slashGroupsFor(resources, query) }
+    }
+    case "runSlashRow": {
+      const key = String(args.key || "")
+      if (typeof args.draft === "string") relay.setDraft(args.draft)
+      const resources = await loadSlashResources(relay)
+      return runSlashRowByKey(relay, key, resources)
+    }
+    case "runSlash": {
+      const text = typeof args.text === "string" ? args.text : ""
+      return runSlashInput(relay, text)
+    }
+    case "readHostInfo": {
+      const kind = String(args.kind || "")
+      if (kind === "systemPrompt") {
+        const data = await relay.runCommand("get_system_prompt")
+        const view = systemPromptViewOf(data)
+        return { title: "System prompt", text: view.kind === "prompt" ? view.text : view.reason, clipped: view.kind === "prompt" ? view.truncated : false, mono: true }
+      }
+      if (kind === "sessionState") {
+        const data = await relay.runCommand("get_state")
+        const rows = sessionStateRowsOf(data)
+        return { title: "Session state", text: rows.map(([label, value]) => `${label}: ${value || "—"}`).join("\n"), clipped: false, mono: false }
+      }
+      if (kind === "hostSettings") {
+        const data = await relay.runCommand("get_settings")
+        const json = jsonTextOf(settingsOf(data))
+        return { title: "Host settings", text: json.text, clipped: json.clipped, mono: true }
+      }
+      if (kind === "inspect") {
+        const pageId = String(args.pageId || "")
+        const page = INSPECT_PAGES.find((item) => item.id === pageId)
+        if (!page) throw new Error("Unknown inspect page")
+        const data = await relay.runCommand(page.command, page.args)
+        const json = jsonTextOf(data)
+        return { title: page.label, text: json.text, clipped: json.clipped, mono: true }
+      }
+      throw new Error("Unknown host info kind")
     }
     case "refreshRemoteQueue": {
       await relay.refreshRemoteQueue()

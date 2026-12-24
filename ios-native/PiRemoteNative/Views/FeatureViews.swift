@@ -1594,6 +1594,7 @@ struct PiSessionMenuView: View {
     @EnvironmentObject private var store: RelayChatStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    var startWithFork: Bool = false
     @State private var showInfo = false
     @State private var showExport = false
     @State private var showTree = false
@@ -1804,6 +1805,12 @@ struct PiSessionMenuView: View {
         }
         .sheet(isPresented: $showScheduled) {
             PiScheduledView().environmentObject(store)
+        }
+        .onAppear {
+            if startWithFork && !showFork {
+                showFork = true
+                loadForkMessages()
+            }
         }
         .alert("Rename session", isPresented: $showRename) {
             TextField("Session name", text: $renameText)
@@ -3186,5 +3193,686 @@ struct PiMentionSheet: View {
                 if let message, !message.isEmpty { errorText = message }
             }
         }
+    }
+}
+
+// MARK: - Compact / host info / inspect
+
+struct PiCompactSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var instructions = ""
+    @State private var compacting = false
+    @State private var result = ""
+    @State private var error = ""
+
+    private var canRun: Bool {
+        store.authed && store.online && !store.roomId.isEmpty && !store.isStreaming && !compacting
+    }
+
+    private var disabledReason: String? {
+        if !store.authed { return "Not connected to the relay" }
+        if !store.online { return "Local pi isn't running" }
+        if store.roomId.isEmpty { return "Open a session first" }
+        if store.isStreaming { return "pi is busy; wait for this turn to finish" }
+        return nil
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Compact context", trailingTitle: "Close") { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Summarizes the conversation so far to free up context. Custom instructions are optional.")
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                    TextField("Custom instructions (optional)", text: $instructions, axis: .vertical)
+                        .font(.system(size: PiTokens.fontSizeBase))
+                        .foregroundColor(colors.ink)
+                        .tint(colors.accent)
+                        .lineLimit(2...5)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .piSheetCard(colors, radius: PiTokens.radiusControl)
+                        .padding(.horizontal, 16)
+                    if let disabledReason {
+                        Text(disabledReason)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.muted)
+                            .padding(.horizontal, 16)
+                    }
+                    Button {
+                        runCompact()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if compacting {
+                                ProgressView().controlSize(.small).tint(colors.ink)
+                            }
+                            Text(compacting ? "Compacting…" : "Compact context")
+                                .font(.system(size: PiTokens.fontSizeMd, weight: .semibold))
+                        }
+                        .foregroundColor(colors.ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .piGlassPill(colors, interactive: true)
+                    .disabled(!canRun)
+                    .opacity(canRun ? 1 : 0.5)
+                    .padding(.horizontal, 16)
+                    if !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16)
+                    }
+                    if !result.isEmpty {
+                        Text(result)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .piSheetCard(colors, radius: PiTokens.radiusCard)
+                            .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 24)
+            }
+        }
+        .piSheetBackdrop(colors)
+    }
+
+    private func runCompact() {
+        guard canRun else { return }
+        compacting = true
+        error = ""
+        result = ""
+        store.compactSession(instructions: instructions) { message, err in
+            compacting = false
+            if let err {
+                error = err
+            } else {
+                result = message ?? "Context compacted"
+            }
+        }
+    }
+}
+
+struct PiHostInfoSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    let kind: String
+    var initialTitle: String = ""
+    @State private var info: BridgeHostInfo?
+    @State private var loading = true
+    @State private var error = ""
+
+    private var title: String {
+        if let info, !info.title.isEmpty { return info.title }
+        if !initialTitle.isEmpty { return initialTitle }
+        switch kind {
+        case "systemPrompt": return "System prompt"
+        case "sessionState": return "Session state"
+        case "hostSettings": return "Host settings"
+        default: return "Host info"
+        }
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(
+                title: title,
+                trailingTitle: "Done",
+                trailingIcon: "arrow.clockwise",
+                onIcon: { load() },
+                onTrailing: { dismiss() }
+            )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if loading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading…")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    } else if !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16)
+                        Button("Retry") { load() }
+                            .font(.system(size: PiTokens.fontSizeSm, weight: .semibold))
+                            .foregroundColor(colors.ink)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .buttonStyle(.plain)
+                            .piGlassPill(colors)
+                            .padding(.horizontal, 16)
+                    } else if let info {
+                        if info.clipped {
+                            Text("Output was clipped to fit the transfer limit.")
+                                .font(.system(size: PiTokens.fontSizeXs))
+                                .foregroundColor(colors.muted)
+                                .padding(.horizontal, 16)
+                        }
+                        if !info.text.isEmpty {
+                            Text(info.text)
+                                .font(.system(size: info.mono ? PiTokens.fontSizeSm : PiTokens.fontSizeBase, design: info.mono ? .monospaced : .default))
+                                .foregroundColor(colors.ink)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .piSheetCard(colors, radius: PiTokens.radiusCard)
+                                .padding(.horizontal, 16)
+                        }
+                        Button {
+                            UIPasteboard.general.string = info.text
+                            store.flash("Copied")
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 12, weight: .medium))
+                                Text("Copy")
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                            }
+                            .foregroundColor(colors.ink)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .piGlassPill(colors, interactive: true)
+                        .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 24)
+            }
+        }
+        .piSheetBackdrop(colors)
+        .onAppear { load() }
+    }
+
+    private func load() {
+        loading = true
+        error = ""
+        store.readHostInfo(kind: kind) { value, message in
+            loading = false
+            if let message, !message.isEmpty {
+                error = message
+                info = nil
+            } else {
+                info = value
+            }
+        }
+    }
+}
+
+struct PiInspectSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var pageId = "tools"
+    @State private var info: BridgeHostInfo?
+    @State private var loading = true
+    @State private var error = ""
+
+    private static let pages: [(id: String, label: String)] = [
+        ("tools", "Full tool list"),
+        ("auth", "Provider auth"),
+        ("mcp", "MCP"),
+        ("scoped", "Model scope"),
+        ("routing", "Virtual routing"),
+        ("flags", "Extension flags"),
+        ("children", "Session tree"),
+        ("labels", "Bookmarks"),
+        ("git", "Git branches"),
+        ("projection", "Context projection"),
+    ]
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(
+                title: "Inspect",
+                trailingTitle: "Done",
+                trailingIcon: "arrow.clockwise",
+                onIcon: { load() },
+                onTrailing: { dismiss() }
+            )
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(PiInspectSheet.pages, id: \.id) { page in
+                        Button {
+                            pageId = page.id
+                            load()
+                        } label: {
+                            Text(page.label)
+                                .font(.system(size: PiTokens.fontSizeSm, weight: pageId == page.id ? .semibold : .regular))
+                                .foregroundColor(pageId == page.id ? colors.ink : colors.muted)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .piGlassPill(colors, interactive: pageId == page.id)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if loading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Inspecting…")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    } else if !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16)
+                    } else if let info {
+                        if info.clipped {
+                            Text("Output was clipped to fit the transfer limit.")
+                                .font(.system(size: PiTokens.fontSizeXs))
+                                .foregroundColor(colors.muted)
+                                .padding(.horizontal, 16)
+                        }
+                        Text(info.text.isEmpty ? "No data" : info.text)
+                            .font(.system(size: PiTokens.fontSizeSm, design: .monospaced))
+                            .foregroundColor(colors.ink)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .piSheetCard(colors, radius: PiTokens.radiusCard)
+                            .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 24)
+            }
+        }
+        .piSheetBackdrop(colors)
+        .onAppear { load() }
+    }
+
+    private func load() {
+        loading = true
+        error = ""
+        store.readHostInfo(kind: "inspect", pageId: pageId) { value, message in
+            loading = false
+            if let message, !message.isEmpty {
+                error = message
+                info = nil
+            } else {
+                info = value
+            }
+        }
+    }
+}
+
+// MARK: - Command palette
+
+struct PiCommandPaletteView: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    var onOpenSidebar: () -> Void = {}
+    @State private var query = ""
+    @State private var searchResult: BridgeSearchResult?
+    @State private var bodyLoading = false
+    @State private var bodyError = ""
+    @State private var searchWork: DispatchWorkItem?
+    @State private var showNewChat = false
+    @State private var showCompact = false
+    @State private var showTree = false
+    @State private var showUsage = false
+    @State private var showInspect = false
+    @State private var showSettings = false
+    @FocusState private var queryFocused: Bool
+
+    private struct PaletteCommand: Identifiable {
+        let id: String
+        let label: String
+        let icon: String
+    }
+
+    private let commands: [PaletteCommand] = [
+        PaletteCommand(id: "new", label: "New session", icon: "square.and.pencil"),
+        PaletteCommand(id: "sidebar", label: "Open sidebar", icon: "sidebar.left"),
+        PaletteCommand(id: "compact", label: "Compact context", icon: "arrow.down.to.line"),
+        PaletteCommand(id: "regenerate", label: "Regenerate answer", icon: "arrow.clockwise"),
+        PaletteCommand(id: "tree", label: "Session tree", icon: "list.bullet.indent"),
+        PaletteCommand(id: "usage", label: "Usage", icon: "chart.bar"),
+        PaletteCommand(id: "inspect", label: "Inspect local info", icon: "magnifyingglass"),
+        PaletteCommand(id: "settings", label: "Settings", icon: "gearshape"),
+    ]
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var offlineReason: String? {
+        if !store.authed { return "Not connected to the relay" }
+        if !store.online { return "Local pi isn't running" }
+        if store.roomId.isEmpty { return "Open a session first" }
+        return nil
+    }
+
+    private func commandEnabled(_ id: String) -> Bool {
+        if id == "sidebar" || id == "settings" { return true }
+        return offlineReason == nil
+    }
+
+    private func commandDisabledReason(_ id: String) -> String? {
+        if id == "compact" || id == "regenerate" {
+            if store.isStreaming { return "pi is busy; wait for this turn to finish" }
+        }
+        return offlineReason
+    }
+
+    private var filteredCommands: [PaletteCommand] {
+        let q = trimmedQuery.lowercased()
+        if q.isEmpty { return commands }
+        return commands.filter { $0.label.lowercased().contains(q) || $0.id.contains(q) }
+    }
+
+    private var filteredSessions: [BridgeSession] {
+        let q = trimmedQuery.lowercased()
+        let sorted = store.sessions.sorted { lhs, rhs in
+            if lhs.current != rhs.current { return lhs.current }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+        if q.isEmpty { return Array(sorted.prefix(4)) }
+        return Array(sorted.filter {
+            $0.title.lowercased().contains(q) || $0.cwd.lowercased().contains(q) || $0.deviceName.lowercased().contains(q)
+        }.prefix(12))
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "Commands", trailingTitle: "Close") { dismiss() }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(colors.muted)
+                TextField("Search commands, sessions, messages…", text: $query)
+                    .font(.system(size: PiTokens.fontSizeBase))
+                    .foregroundColor(colors.ink)
+                    .tint(colors.accent)
+                    .focused($queryFocused)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .submitLabel(.search)
+                    .onSubmit { scheduleSearch(immediate: true) }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .piSheetCard(colors, radius: PiTokens.radiusControl)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !filteredCommands.isEmpty {
+                        sectionLabel("Commands", colors: colors)
+                        VStack(spacing: 0) {
+                            ForEach(Array(filteredCommands.enumerated()), id: \.element.id) { index, command in
+                                let enabled = commandEnabled(command.id)
+                                Button {
+                                    runCommand(command.id)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: command.icon)
+                                                .font(.system(size: 14, weight: .medium))
+                                                .foregroundColor(enabled ? colors.ink : colors.muted)
+                                                .frame(width: 20)
+                                            Text(command.label)
+                                                .font(.system(size: PiTokens.fontSizeBase))
+                                                .foregroundColor(enabled ? colors.ink : colors.muted)
+                                            Spacer(minLength: 0)
+                                        }
+                                        if !enabled, let reason = commandDisabledReason(command.id) {
+                                            Text(reason)
+                                                .font(.system(size: PiTokens.fontSizeXs))
+                                                .foregroundColor(colors.muted)
+                                                .padding(.leading, 30)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!enabled)
+                                if index < filteredCommands.count - 1 {
+                                    Rectangle().fill(colors.strokeSoft).frame(height: 0.5).padding(.leading, 42)
+                                }
+                            }
+                        }
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
+                        .padding(.horizontal, 16)
+                    }
+
+                    if !filteredSessions.isEmpty {
+                        sectionLabel(trimmedQuery.isEmpty ? "Recent sessions" : "Sessions", colors: colors)
+                        VStack(spacing: 0) {
+                            ForEach(Array(filteredSessions.enumerated()), id: \.element.id) { index, row in
+                                Button {
+                                    store.openSession(row)
+                                    dismiss()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(row.title.isEmpty ? row.id : row.title)
+                                            .font(.system(size: PiTokens.fontSizeBase, weight: row.current ? .semibold : .regular))
+                                            .foregroundColor(colors.ink)
+                                            .lineLimit(1)
+                                        if !row.cwd.isEmpty || !row.deviceName.isEmpty {
+                                            Text([row.deviceName, row.cwd].filter { !$0.isEmpty }.joined(separator: " · "))
+                                                .font(.system(size: PiTokens.fontSizeXs))
+                                                .foregroundColor(colors.muted)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if index < filteredSessions.count - 1 {
+                                    Rectangle().fill(colors.strokeSoft).frame(height: 0.5).padding(.leading, 12)
+                                }
+                            }
+                        }
+                        .piSheetCard(colors, radius: PiTokens.radiusCard)
+                        .padding(.horizontal, 16)
+                    }
+
+                    if trimmedQuery.count >= 2 {
+                        sectionLabel("Conversation content", colors: colors)
+                        if bodyLoading {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Searching messages…")
+                                    .font(.system(size: PiTokens.fontSizeSm))
+                                    .foregroundColor(colors.muted)
+                            }
+                            .padding(.horizontal, 16)
+                        } else if !bodyError.isEmpty {
+                            Text(bodyError)
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 16)
+                        } else if let result = searchResult {
+                            if !result.truncatedText.isEmpty || !result.partialText.isEmpty {
+                                Text([result.truncatedText, result.partialText].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.system(size: PiTokens.fontSizeXs))
+                                    .foregroundColor(colors.muted)
+                                    .padding(.horizontal, 16)
+                            }
+                            if result.body.isEmpty {
+                                Text(result.bodyError.isEmpty ? "No message matches" : result.bodyError)
+                                    .font(.system(size: PiTokens.fontSizeSm))
+                                    .foregroundColor(colors.muted)
+                                    .padding(.horizontal, 16)
+                            } else {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(result.body.enumerated()), id: \.element.id) { index, hit in
+                                        Button {
+                                            store.openSearchHit(hit)
+                                            dismiss()
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                HStack(spacing: 6) {
+                                                    Text(hit.title.isEmpty ? (hit.sessionId.isEmpty ? hit.session : hit.sessionId) : hit.title)
+                                                        .font(.system(size: PiTokens.fontSizeBase, weight: .medium))
+                                                        .foregroundColor(colors.ink)
+                                                        .lineLimit(1)
+                                                    Spacer(minLength: 0)
+                                                    if hit.matchCount > 0 {
+                                                        Text("\(hit.matchCount) match\(hit.matchCount == 1 ? "" : "es")")
+                                                            .font(.system(size: PiTokens.fontSizeXs))
+                                                            .foregroundColor(colors.muted)
+                                                    }
+                                                }
+                                                ForEach(Array(hit.snippets.prefix(2).enumerated()), id: \.offset) { _, snippet in
+                                                    Text(snippet)
+                                                        .font(.system(size: PiTokens.fontSizeSm))
+                                                        .foregroundColor(colors.ink2)
+                                                        .lineLimit(2)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
+                                            }
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 10)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        if index < result.body.count - 1 {
+                                            Rectangle().fill(colors.strokeSoft).frame(height: 0.5).padding(.leading, 12)
+                                        }
+                                    }
+                                }
+                                .piSheetCard(colors, radius: PiTokens.radiusCard)
+                                .padding(.horizontal, 16)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 24)
+            }
+        }
+        .piSheetBackdrop(colors)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { queryFocused = true }
+        }
+        .onChange(of: query) { _ in scheduleSearch(immediate: false) }
+        .sheet(isPresented: $showNewChat) {
+            PiNewChatView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showCompact) {
+            PiCompactSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showTree) {
+            PiTreeSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showUsage) {
+            PiUsageView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showInspect) {
+            PiInspectSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsSheetView().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+    }
+
+    private func sectionLabel(_ text: String, colors: PiColorTokens) -> some View {
+        Text(text)
+            .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+            .foregroundColor(colors.muted)
+            .textCase(.uppercase)
+            .padding(.horizontal, 20)
+    }
+
+    private func runCommand(_ id: String) {
+        switch id {
+        case "new":
+            showNewChat = true
+        case "sidebar":
+            dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onOpenSidebar() }
+        case "compact":
+            showCompact = true
+        case "regenerate":
+            dismiss()
+            store.regenerate { ok, message in
+                if !ok { store.flash(message ?? "Regenerate answer failed") }
+            }
+        case "tree":
+            showTree = true
+        case "usage":
+            showUsage = true
+        case "inspect":
+            showInspect = true
+        case "settings":
+            showSettings = true
+        default:
+            break
+        }
+    }
+
+    private func scheduleSearch(immediate: Bool) {
+        searchWork?.cancel()
+        let q = trimmedQuery
+        bodyError = ""
+        if q.count < 2 {
+            searchResult = nil
+            bodyLoading = false
+            return
+        }
+        let work = DispatchWorkItem {
+            bodyLoading = true
+            store.search(q) { result, message in
+                guard trimmedQuery == q else { return }
+                bodyLoading = false
+                if let message, !message.isEmpty {
+                    bodyError = message
+                    searchResult = nil
+                } else {
+                    searchResult = result
+                }
+            }
+        }
+        searchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (immediate ? 0 : 0.25), execute: work)
     }
 }
