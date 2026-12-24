@@ -1660,6 +1660,9 @@ struct ComposerView: View {
     @State private var showModelPicker = false
     @State private var showQueue = false
     @State private var showTasks = false
+    @State private var showMentionSheet = false
+    @State private var showAttachMenu = false
+    @State private var showPhotoPicker = false
     @State private var attaching = false
 
     private var hasText: Bool {
@@ -1667,7 +1670,7 @@ struct ComposerView: View {
     }
 
     private var hasContent: Bool {
-        hasText || store.pendingImageCount > 0
+        hasText || store.pendingImageCount > 0 || !store.pendingFiles.isEmpty
     }
 
     private var hasRunningTasks: Bool {
@@ -1756,8 +1759,40 @@ struct ComposerView: View {
                 }
             }
 
+            if !store.pendingFiles.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(store.pendingFiles) { file in
+                            HStack(spacing: 5) {
+                                Image(systemName: "at")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(file.label)
+                                    .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                                    .lineLimit(1)
+                                Button {
+                                    store.removePendingFile(file.path)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundColor(colors.muted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .foregroundColor(colors.ink2)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(colors.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(colors.strokeSoft, lineWidth: 0.5))
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
             HStack(alignment: .bottom, spacing: 8) {
-                PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
+                Button {
+                    showAttachMenu = true
+                } label: {
                     Group {
                         if attaching {
                             ProgressView().controlSize(.small)
@@ -1770,7 +1805,7 @@ struct ComposerView: View {
                     .frame(width: 32, height: 36)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Attach photo")
+                .accessibilityLabel("Attach")
 
                 TextField(
                     "",
@@ -1865,6 +1900,15 @@ struct ComposerView: View {
         }
         .sheet(isPresented: $showTasks) {
             PiTasksSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .sheet(isPresented: $showMentionSheet) {
+            PiMentionSheet().environmentObject(store).preferredColorScheme(store.theme.colorScheme)
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhoto, matching: .images)
+        .confirmationDialog("Attach", isPresented: $showAttachMenu, titleVisibility: .hidden) {
+            Button("Photo library") { showPhotoPicker = true }
+            Button("File reference") { showMentionSheet = true }
+            Button("Cancel", role: .cancel) {}
         }
     }
 

@@ -3038,3 +3038,187 @@ struct PiHostDiagSheet: View {
         return lines.joined(separator: "\n")
     }
 }
+
+// MARK: - File reference mentions (@path)
+
+struct PiMentionSheet: View {
+    @EnvironmentObject private var store: RelayChatStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var candidates: [BridgeFileRef] = []
+    @State private var query: String = ""
+    @State private var loading = true
+    @State private var errorText = ""
+    @State private var addingPath: String?
+
+    private var pendingPaths: Set<String> {
+        Set(store.pendingFiles.map { $0.path })
+    }
+
+    private var filtered: [BridgeFileRef] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return candidates }
+        var scored: [(file: BridgeFileRef, rank: Int, index: Int)] = []
+        for (index, file) in candidates.enumerated() {
+            let label = file.label.lowercased()
+            let path = file.path.lowercased()
+            let rank: Int
+            if label.hasPrefix(q) { rank = 0 }
+            else if label.contains(q) { rank = 1 }
+            else if path.contains(q) { rank = 2 }
+            else { continue }
+            scored.append((file, rank, index))
+        }
+        scored.sort { $0.rank != $1.rank ? $0.rank < $1.rank : $0.index < $1.index }
+        return scored.map { $0.file }
+    }
+
+    var body: some View {
+        let colors = PiTokens.colors(for: colorScheme)
+        VStack(spacing: 0) {
+            PiSheetHeader(title: "File references", trailingTitle: "Done") { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Reference files from this session with @path. File contents are not uploaded; the model reads the path itself.")
+                        .font(.system(size: PiTokens.fontSizeSm))
+                        .foregroundColor(colors.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                    if !store.pendingFiles.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Attached (\(store.pendingFiles.count)/10)")
+                                .font(.system(size: PiTokens.fontSizeXs, weight: .semibold))
+                                .foregroundColor(colors.muted)
+                                .padding(.horizontal, 16)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(store.pendingFiles) { file in
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "at")
+                                                .font(.system(size: 10, weight: .semibold))
+                                            Text(file.label)
+                                                .font(.system(size: PiTokens.fontSizeSm, weight: .medium))
+                                                .lineLimit(1)
+                                            Button {
+                                                store.removePendingFile(file.path)
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundColor(colors.muted)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .foregroundColor(colors.ink2)
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 32)
+                                        .background(colors.surface)
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(colors.strokeSoft, lineWidth: 0.5))
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                            }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(colors.muted)
+                        TextField("Filter files", text: $query)
+                            .font(.system(size: PiTokens.fontSizeMd))
+                            .foregroundColor(colors.ink)
+                            .tint(colors.accent)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 40)
+                    .background(colors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: PiTokens.radiusControl, style: .continuous))
+                    .padding(.horizontal, 16)
+                    if !errorText.isEmpty {
+                        Text(errorText)
+                            .font(.system(size: PiTokens.fontSizeSm))
+                            .foregroundColor(colors.danger)
+                            .padding(.horizontal, 16)
+                    }
+                    if loading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Scanning session file references…")
+                                .font(.system(size: PiTokens.fontSizeSm))
+                                .foregroundColor(colors.muted)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    } else if filtered.isEmpty {
+                        PiEmptyStateView(
+                            title: candidates.isEmpty ? "No file references yet" : "No matching files",
+                            subtitle: candidates.isEmpty
+                                ? "Files referenced in this session's tool activity appear here. Open a file or run a tool first."
+                                : "Try a different filename or path fragment."
+                        )
+                        .padding(.horizontal, 16)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(filtered) { file in
+                                let attached = pendingPaths.contains(file.path)
+                                Button {
+                                    if attached {
+                                        store.removePendingFile(file.path)
+                                    } else {
+                                        addingPath = file.path
+                                        store.addPendingFile(file.path) { ok, message in
+                                            addingPath = nil
+                                            if !ok { errorText = message ?? "Could not attach file reference" }
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: attached ? "checkmark.circle.fill" : "doc.text")
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundColor(attached ? colors.accent : colors.muted)
+                                            .frame(width: 20)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(file.label)
+                                                .font(.system(size: PiTokens.fontSizeBase, weight: .medium))
+                                                .foregroundColor(colors.ink)
+                                                .lineLimit(1)
+                                            Text(file.path)
+                                                .font(.system(size: PiTokens.fontSizeXs))
+                                                .foregroundColor(colors.muted)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                        Spacer(minLength: 0)
+                                        if addingPath == file.path {
+                                            ProgressView().controlSize(.small)
+                                        }
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(addingPath != nil)
+                                Divider()
+                                    .background(colors.strokeSoft)
+                                    .padding(.leading, 46)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+        }
+        .background(colors.canvas.ignoresSafeArea())
+        .onAppear {
+            loading = true
+            store.loadMentionCandidates { files, message in
+                loading = false
+                candidates = files
+                if let message, !message.isEmpty { errorText = message }
+            }
+        }
+    }
+}

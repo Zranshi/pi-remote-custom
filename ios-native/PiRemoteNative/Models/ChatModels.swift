@@ -231,6 +231,7 @@ struct BridgePayload: Codable {
     let history: BridgeHistory
     let canManageDevices: Bool
     let pendingImageCount: Int
+    let pendingFiles: [BridgeFileRef]
     let sendMode: String
     let serverCaps: [String]
     let draft: String
@@ -305,6 +306,13 @@ struct BridgeDevice: Codable, Identifiable, Equatable {
     let latencyMs: Double?
     let projects: [String]
     let roomOnly: Bool
+}
+
+struct BridgeFileRef: Codable, Identifiable, Equatable {
+    let path: String
+    let label: String
+
+    var id: String { path }
 }
 
 struct BridgeSession: Codable, Identifiable, Equatable {
@@ -859,6 +867,7 @@ final class RelayChatStore: ObservableObject {
     @Published var canManageDevices: Bool = false
     @Published var pendingImageCount: Int = 0
     @Published var pendingImagePreviews: [PendingImagePreview] = []
+    @Published var pendingFiles: [BridgeFileRef] = []
     @Published var sendMode: String = "steer"
     @Published var serverCaps: [String] = []
     @Published var toastMessage: String?
@@ -968,7 +977,7 @@ final class RelayChatStore: ObservableObject {
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || pendingImageCount > 0, !isStreaming else { return }
+        guard !text.isEmpty || pendingImageCount > 0 || !pendingFiles.isEmpty, !isStreaming else { return }
         draft = ""
         lastDraftFromEngine = ""
         draftSyncWork?.cancel()
@@ -1707,6 +1716,42 @@ final class RelayChatStore: ObservableObject {
         engine?.rpc(method: "clearImages", args: [:]) { _ in }
     }
 
+    func loadMentionCandidates(query: String = "", completion: @escaping ([BridgeFileRef], String?) -> Void) {
+        runRPC("mentionCandidates", args: ["query": query]) { result in
+            switch result {
+            case .success(let raw):
+                let data = raw as? [String: Any] ?? [:]
+                let files = (data["files"] as? [[String: Any]] ?? []).compactMap { item -> BridgeFileRef? in
+                    guard let path = item["path"] as? String, !path.isEmpty else { return nil }
+                    return BridgeFileRef(path: path, label: item["label"] as? String ?? path)
+                }
+                completion(files, nil)
+            case .failure(let error):
+                completion([], error.localizedDescription)
+            }
+        }
+    }
+
+    func addPendingFile(_ path: String, completion: @escaping (Bool, String?) -> Void) {
+        let clean = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { completion(false, "File reference path is empty"); return }
+        runRPC("addPendingFiles", args: ["files": [["path": clean]]]) { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, error.localizedDescription)
+            }
+        }
+    }
+
+    func removePendingFile(_ path: String) {
+        guard !path.isEmpty else { return }
+        engine?.rpc(method: "removePendingFile", args: ["path": path]) { _ in }
+    }
+
+    func clearPendingFiles() {
+        engine?.rpc(method: "clearPendingFiles", args: [:]) { _ in }
+    }
+
     // MARK: - Queue / tasks / drafts
 
     func refreshQueue() {
@@ -2067,6 +2112,7 @@ final class RelayChatStore: ObservableObject {
         history = payload.history
         canManageDevices = payload.canManageDevices
         pendingImageCount = payload.pendingImageCount
+        pendingFiles = payload.pendingFiles
         sendMode = payload.sendMode
         serverCaps = payload.serverCaps
         queue = payload.queue

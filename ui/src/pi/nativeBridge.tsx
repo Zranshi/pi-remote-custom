@@ -34,6 +34,8 @@ import { remoteQueueSegmentLabel, remoteQueueStatusLabel, remoteQueueSourceLabel
 import { flattenTree, filterTree, treeJumpArgs, type TreeFilterMode } from "@/chat/treeFlatten"
 import { normalizeHostDiag, hostDiagErrorText } from "@/pi/model/hostDiag"
 import { agentIsActive } from "@/chat/capsules/workingModel"
+import { collectTranscriptFiles, viewedMentionFiles, mergeMentionCandidates, mentionLabel, filterMentionFiles, MAX_PENDING_FILES } from "@/chat/composer/mention"
+import { mentionPathsIn } from "@/components/pi/composer/mentionInline"
 
 type BridgeTool = {
   id: string
@@ -280,6 +282,7 @@ type BridgeState = {
   history: BridgeHistory
   canManageDevices: boolean
   pendingImageCount: number
+  pendingFiles: { path: string; label: string }[]
   sendMode: string
   serverCaps: string[]
   draft: string
@@ -745,6 +748,9 @@ function buildState(relay: ReturnType<typeof useRelay>): BridgeState {
     history,
     canManageDevices: relay.canManageDevices === true,
     pendingImageCount: Array.isArray(relay.pendingImages) ? relay.pendingImages.length : 0,
+    pendingFiles: (Array.isArray(relay.pendingFiles) ? relay.pendingFiles : [])
+      .filter((file) => file && typeof file.path === "string" && file.path)
+      .map((file) => ({ path: file.path, label: typeof file.label === "string" && file.label ? file.label : mentionLabel(file.path) })),
     sendMode: typeof relay.sendMode === "string" ? relay.sendMode : "steer",
     serverCaps: Array.isArray(relay.serverCaps) ? relay.serverCaps.filter((item): item is string => typeof item === "string") : [],
     draft: typeof relay.draft === "string" ? relay.draft : "",
@@ -1282,6 +1288,43 @@ async function executeRpc(relay: ReturnType<typeof useRelay>, method: string, ar
       relay.clearPendingImages()
       return { ok: true }
     }
+    case "mentionCandidates": {
+      const rawItems = piItemsOf((relay.transcript?.items ?? []) as Parameters<typeof piItemsOf>[0]) as unknown as PiItem[]
+      const rooms = Array.isArray(relay.rooms) ? relay.rooms : []
+      const currentRoom = rooms.find((room) => room.id === relay.roomId)
+      const lazy = relay.lazySession && relay.lazySession.id === relay.roomId ? relay.lazySession : null
+      const cwd = currentRoom?.cwd ?? lazy?.cwd ?? ""
+      const deviceId = currentRoom?.deviceId ?? lazy?.deviceId ?? ""
+      const platform = Array.isArray(relay.devices) ? relay.devices.find((device) => device.id === deviceId)?.platform ?? null : null
+      const merged = mergeMentionCandidates(collectTranscriptFiles(rawItems), viewedMentionFiles(relay.roomId))
+      const paths = mentionPathsIn(merged.map((file) => file.path), cwd, platform)
+      const files = paths.map((path) => ({ path, label: mentionLabel(path) }))
+      const query = typeof args.query === "string" ? args.query : ""
+      const filtered = query ? filterMentionFiles(files, query) : files
+      return { files: filtered }
+    }
+    case "addPendingFiles": {
+      const raw = Array.isArray(args.files) ? args.files : []
+      const incoming = raw.flatMap((item) => {
+        const path = typeof item === "string" ? item.trim() : item && typeof item === "object" && typeof (item as { path?: unknown }).path === "string" ? String((item as { path?: unknown }).path).trim() : ""
+        return path ? [{ path, label: mentionLabel(path) }] : []
+      })
+      if (!incoming.length) throw new Error("No file reference selected")
+      const current = Array.isArray(relay.pendingFiles) ? relay.pendingFiles : []
+      if (current.length >= MAX_PENDING_FILES) throw new Error(`At most ${MAX_PENDING_FILES} file references can be attached`)
+      const accepted = relay.addPendingFiles(incoming)
+      if (!accepted) throw new Error("The file reference is already attached or the limit was reached")
+      return { accepted }
+    }
+    case "removePendingFile": {
+      const path = typeof args.path === "string" ? args.path.trim() : ""
+      if (path) relay.removePendingFile(path)
+      return { ok: true }
+    }
+    case "clearPendingFiles": {
+      relay.clearPendingFiles()
+      return { ok: true }
+    }
     case "refreshRemoteQueue": {
       await relay.refreshRemoteQueue()
       return { ok: true }
@@ -1493,7 +1536,9 @@ function NativeBridge() {
             return
           case "send": {
             const text = String(command.text || "")
-            if (!text.trim() && (!Array.isArray(r.pendingImages) || r.pendingImages.length === 0)) return
+            const hasImages = Array.isArray(r.pendingImages) && r.pendingImages.length > 0
+            const hasFiles = Array.isArray(r.pendingFiles) && r.pendingFiles.length > 0
+            if (!text.trim() && !hasImages && !hasFiles) return
             r.setDraft(text)
             void Promise.resolve(r.sendText()).catch((error: unknown) => {
               post({ type: "command_error", command: "send", message: error instanceof Error ? error.message : String(error) })
