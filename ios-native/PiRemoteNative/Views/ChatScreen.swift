@@ -618,25 +618,33 @@ private struct MarkdownTableView: View {
 
     var body: some View {
         let widths = columnWidths()
-        ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(Array(table.headers.enumerated()), id: \.offset) { index, header in
-                        cell(header, width: widths.indices.contains(index) ? widths[index] : 120, header: true)
-                    }
-                }
-                Rectangle()
-                    .fill(colors.stroke)
-                    .frame(height: 0.5)
-                ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 0) {
-                        ForEach(Array(widths.enumerated()), id: \.offset) { column, width in
-                            cell(column < row.count ? row[column] : "", width: width, header: false)
+                        ForEach(Array(table.headers.enumerated()), id: \.offset) { index, header in
+                            cell(header, width: widths.indices.contains(index) ? widths[index] : 120, header: true)
                         }
                     }
+                    .id("table-leading")
                     Rectangle()
-                        .fill(colors.strokeSoft)
+                        .fill(colors.stroke)
                         .frame(height: 0.5)
+                    ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 0) {
+                            ForEach(Array(widths.enumerated()), id: \.offset) { column, width in
+                                cell(column < row.count ? row[column] : "", width: width, header: false)
+                            }
+                        }
+                        Rectangle()
+                            .fill(colors.strokeSoft)
+                            .frame(height: 0.5)
+                    }
+                }
+            }
+            .onAppear {
+                DispatchQueue.main.async {
+                    proxy.scrollTo("table-leading", anchor: .leading)
                 }
             }
         }

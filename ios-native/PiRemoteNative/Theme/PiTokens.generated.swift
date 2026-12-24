@@ -46,7 +46,7 @@ enum PiTokens {
     static let fontSizeXs: CGFloat = 11
     static let fontSizeSm: CGFloat = 13
     static let fontSizeMd: CGFloat = 14
-    static let fontSizeBase: CGFloat = 16
+    static let fontSizeBase: CGFloat = 15
     static let fontSizeLg: CGFloat = 19
     static let fontSizeXl: CGFloat = 24
 
